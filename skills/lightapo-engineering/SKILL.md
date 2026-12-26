@@ -88,3 +88,41 @@ install change must be reversible without leaving the user silent.
 - GUI smoke test: capture (`PrintWindow`) and inspect main, More, Microphone, Connectors, Presets, history view, Mixer and Recordings after UI changes; verify title, buttons, presets list, bypass/clip states, recorder order/status and pause/resume. For UI rules always read `skills\lightapo-ui\SKILL.md`.
 - Installer smoke test: run `scripts\release-local.ps1 -BackupDir <dir>`; verify installed executable hash matches build and window title shows the expected version.
 - Do not leave test recordings, test presets or test registry values behind.
+
+## Agent-driven Windows UI QA (elevated end-to-end, always)
+
+Follow the global canonical method (`Agent-driven Windows UI QA` in the
+user-level AGENTS.md) when present; the portable repo rules above govern
+otherwise.
+LightAPO profile:
+
+- GUI/setup windows are owner-drawn (no UIA tree): drive phase-2 instances
+  by `PostMessageW` (`WM_LBUTTONDOWN`/`UP`) using paint geometry; captures
+  are evidence, never the assertion surface.
+- Phase 1 (safe testing) never launches/elevates/installs or sends input:
+  pure tests and static review only. There is no same-session GUI sandbox
+  (single-instance mutex forwards to the live instance; APO endpoints are
+  system state), so live GUI/installer QA is phase 2 (parent session) only.
+- Elevated installer/APO/COM surfaces only via phase-2
+  `scripts\release-local.ps1`; QA runs elevated by default (same-integrity
+  direct; from medium integrity clicks on elevated windows are dropped by
+  UIPI), declare every
+  UAC approval in the log, and log blocked steps `BLOCKED`, never `PASS`.
+- Deterministic asserts: `build\test_engine.exe` and `build\test_com.exe`
+  exit 0; installed `LightAPO.exe`/`LightAPO.dll` SHA256 vs `build\`; window
+  title `LightAPO v<version>` from `app_version.h`; cleanup (install dir,
+  `%ProgramData%\LightAPO` data policy, HKLM uninstall entry) asserted,
+  leftovers reported as `KNOWN-DEFECT`, not folded into the verdict.
+
+### External skills (optional, not vendored)
+
+This repo works without any of them; never vendor or require them.
+
+- `microsoft/winappcli@winapp-ui-automation` (skills.sh:
+  `microsoft/winappcli/winapp-ui-automation`): use only when the `winapp`
+  CLI exists AND the target surface exposes real UIA controls. LightAPO's
+  owner-drawn GUI/setup mostly do not, so the `PrintWindow`/`PostMessage`
+  fallback above stays canonical.
+- `find-skills` (discovery only): use to find candidates, then verify per
+  candidate — install count, source reputation, GitHub stars, skills.sh
+  audits — and read the actual `SKILL.md` before trusting any of it.

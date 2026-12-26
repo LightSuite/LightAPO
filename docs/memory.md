@@ -4,6 +4,12 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 
 Governance: this file is a non-normative log. Only the newest/current handoff entries are operative reading; older entries are history and may describe superseded behavior. Current truth lives in `AGENTS.md`, skills and code — promote any lasting invariant learned here into those files instead of leaving it only in an entry. When entries accumulate, archive superseded ones rather than leaving contradictions in place.
 
+## 2026-12-26 - agent-driven Windows UI QA profile aligned in engineering skill
+
+- Files: `skills/lightapo-engineering/SKILL.md`, this file. Not committed. Skills/docs-only alignment, no code/build/install/GUI run.
+- Refined the `Agent-driven Windows UI QA` section as a LightAPO profile (owner-drawn `PrintWindow`/`PostMessage`, phase-2-only elevated `release-local.ps1`, deterministic asserts: `test_engine`/`test_com` exit 0, installed SHA256 vs `build\`, window title/version, `BLOCKED` never `PASS`) and added an optional, not-vendored external-skills pointer (`microsoft/winappcli@winapp-ui-automation` only when `winapp` exists and real UIA controls exist; `find-skills` discovery-only with candidate verification). Global canonical QA method stays the normative home; this entry records the repo profile, it does not fork the method.
+- Verified: static review only (phase 1). External candidates checked on skills.sh/GitHub (installs, stars, audits, actual `SKILL.md`); rejected candidates were not adopted. Open follow-up: parent session decides commit and any phase-2 live QA; installed copy untouched.
+
 ## 2026-12-25 - v1.4.1 release
 
 - Released `v1.4.1` from `main`: idle-cost optimization — LightLink publishes only on serialized-state change with a 2 s heartbeat (stack buffer, no `WRITE_THROUGH`), GUI timers gated while hidden/not recording, mixer icon cache pruned for gone apps, APO meter publish throttled to 16 ms (~60 Hz) with stale GR publishing 0, and the main paint-cache experiment reverted (per-paint DC+bitmap; a long-lived DC broke fresh GDI+ curve/meter drawing).
