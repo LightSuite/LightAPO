@@ -157,6 +157,16 @@ struct SetupState {
     int s(int v) const { return MulDiv(v, dpi, 96); }
 };
 
+#ifdef LIGHTAPO_TEST_RENDER
+// Tests-only seam: fake admin/job/device state for installer UX flows.
+static bool g_test_render = false;
+static bool g_test_admin = false;
+static int g_test_script_rc = 0;
+static std::vector<AudioEndpoint> g_test_devices;
+static int g_test_launch_count = 0;
+static int g_test_elevate_count = 0;
+#endif
+
 static std::wstring system_base(const wchar_t* env_name, const wchar_t* fallback)
 {
     wchar_t buf[MAX_PATH];
@@ -201,6 +211,10 @@ static std::wstring uninstall_exe()
 
 static bool is_admin()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render)
+        return g_test_admin;
+#endif
     BOOL admin = FALSE;
     SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
     PSID sid = nullptr;
@@ -479,6 +493,12 @@ static void close_running_app()
 
 static bool elevate_and_relaunch(const std::wstring& params)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render) {
+        g_test_elevate_count++;
+        return true;
+    }
+#endif
     std::wstring self = module_path();
     SHELLEXECUTEINFOW sei = {};
     sei.cbSize = sizeof(sei);
@@ -496,6 +516,12 @@ static bool elevate_and_relaunch(const std::wstring& params)
 
 static bool launch_installed_app()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render) {
+        g_test_launch_count++;
+        return true;
+    }
+#endif
     std::wstring exe = install_exe();
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
         return false;
@@ -598,6 +624,10 @@ static std::wstring reg_query_string(HKEY key, const wchar_t* name)
 
 static std::vector<AudioEndpoint> detect_active_render_devices()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render)
+        return g_test_devices;
+#endif
     std::vector<AudioEndpoint> out;
     HKEY root = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRenderRoot, 0,
@@ -994,7 +1024,7 @@ static int hit_test(SetupState& st, POINT pt)
 // ------------------------------------------------------------------ painting ----
 
 static void paint_button(HDC dc, SetupState& st, RECT r, const std::wstring& label,
-                          bool primary, bool danger, bool hover, bool enabled)
+                          bool primary, bool hover, bool enabled)
 {
     COLORREF fill, edge, fg;
     if (!enabled) {
@@ -1005,10 +1035,6 @@ static void paint_button(HDC dc, SetupState& st, RECT r, const std::wstring& lab
         fill = hover ? blend_color(st.theme.accent, st.theme.on_accent, 0.14) : st.theme.accent;
         edge = fill;
         fg = st.theme.on_accent;
-    } else if (danger) {
-        fill = hover ? blend_color(st.theme.bad, st.theme.text, 0.12) : st.theme.bad;
-        edge = fill;
-        fg = st.theme.dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
     } else {
         fill = hover ? st.theme.hover : st.theme.control;
         edge = st.theme.border;
@@ -1078,7 +1104,8 @@ static void paint_audio_card(HDC dc, SetupState& st)
                DT_LEFT | DT_VCENTER | DT_SINGLELINE, st.fonts.section, st.theme.text2);
 
     const bool ok = !st.devices.empty();
-    const COLORREF sc = ok ? st.theme.good : st.theme.warn;
+    // Status feedback uses the accent role; red/green stay for meters and marks.
+    const COLORREF sc = ok ? st.theme.accent : st.theme.text2;
     const wchar_t* glyph = ok ? L"\uE73E" : L"\uE7BA";
     const std::wstring label = ok ? L"OK" : L"No output";
 
@@ -1131,7 +1158,7 @@ static void paint_status(HDC dc, SetupState& st, RECT r)
     if (st.status.empty())
         return;
     setup_text(dc, st.status, r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-               st.fonts.small_strong, st.status_error ? st.theme.bad : st.theme.accent);
+               st.fonts.small_strong, st.theme.accent);
 }
 
 static void paint_install_options(HDC dc, SetupState& st)
@@ -1158,9 +1185,9 @@ static void paint_install_options(HDC dc, SetupState& st)
     paint_checkbox(dc, st, st.rc_opt3, L"Launch LightAPO after installing", st.opt_launch);
     paint_status(dc, st, st.rc_status);
 
-    paint_button(dc, st, st.rc_secondary, L"Cancel", false, false,
+    paint_button(dc, st, st.rc_secondary, L"Cancel", false,
                  st.hover_id == HIT_SECONDARY, true);
-    paint_button(dc, st, st.rc_primary, L"Install", true, false,
+    paint_button(dc, st, st.rc_primary, L"Install", true,
                  st.hover_id == HIT_PRIMARY, true);
 }
 
@@ -1278,11 +1305,11 @@ static void paint_target(HDC dc, SetupState& st)
         }
     }
 
-    paint_button(dc, st, st.rc_back, L"Back", false, false,
+    paint_button(dc, st, st.rc_back, L"Back", false,
                  st.hover_id == HIT_BACK, true);
-    paint_button(dc, st, st.rc_secondary, L"Cancel", false, false,
+    paint_button(dc, st, st.rc_secondary, L"Cancel", false,
                  st.hover_id == HIT_SECONDARY, true);
-    paint_button(dc, st, st.rc_primary, L"Install", true, false,
+    paint_button(dc, st, st.rc_primary, L"Install", true,
                  st.hover_id == HIT_PRIMARY, true);
     RECT status_r{ st.rc_back.right + st.s(12), st.rc_back.top, st.rc_secondary.left - st.s(8),
                    st.rc_back.bottom };
@@ -1300,11 +1327,11 @@ static void paint_info_page(HDC dc, SetupState& st)
     if (!st.status.empty()) {
         setup_text(dc, st.status, RECT{ left, st.s(124), right, st.s(210) },
                    DT_LEFT | DT_WORDBREAK, st.fonts.body,
-                   st.status_error ? st.theme.bad : st.theme.text2);
+                   st.status_error ? st.theme.accent : st.theme.text2);
     }
     if (st.page == SetupPage::Done || st.page == SetupPage::UninstallDone) {
         const std::wstring label = (st.page == SetupPage::Done) ? L"Finish" : L"Close";
-        paint_button(dc, st, st.rc_primary, label, true, false,
+        paint_button(dc, st, st.rc_primary, label, true,
                      st.hover_id == HIT_PRIMARY, true);
     }
 }
@@ -1325,9 +1352,10 @@ static void paint_uninstall_confirm(HDC dc, SetupState& st)
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, st.fonts.small_font,
                st.theme.text2);
     paint_status(dc, st, st.rc_status);
-    paint_button(dc, st, st.rc_secondary, L"Cancel", false, false,
+    paint_button(dc, st, st.rc_secondary, L"Cancel", false,
                  st.hover_id == HIT_SECONDARY, true);
-    paint_button(dc, st, st.rc_primary, L"Uninstall", false, true,
+    // Uninstall is a negative action: neutral button, never red-filled.
+    paint_button(dc, st, st.rc_primary, L"Uninstall", false,
                  st.hover_id == HIT_PRIMARY, true);
 }
 
@@ -1433,36 +1461,48 @@ static bool perform_install(SetupState& st)
     InvalidateRect(st.hwnd, nullptr, FALSE);
     UpdateWindow(st.hwnd);
 
-    std::wstring tmp;
-    if (!create_secure_temp_dir(tmp)) {
-        st.status = L"Could not create a secure temporary folder.";
-        st.status_error = true;
-        return false;
-    }
-    if (!extract_payload(tmp)) {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render) {
+        // Tests-only seam: fake job only; no temp files, scripts, copy or registry.
+        if (g_test_script_rc != 0) {
+            st.status = L"Check the Windows Logs folder for details.";
+            st.status_error = true;
+            return false;
+        }
+    } else
+#endif
+    {
+        std::wstring tmp;
+        if (!create_secure_temp_dir(tmp)) {
+            st.status = L"Could not create a secure temporary folder.";
+            st.status_error = true;
+            return false;
+        }
+        if (!extract_payload(tmp)) {
+            remove_tree(tmp);
+            st.status = L"Could not extract the installer payload.";
+            st.status_error = true;
+            return false;
+        }
+        close_running_app();
+        int rc = run_script(tmp + L"\\scripts\\install.ps1", build_install_args(st), tmp);
         remove_tree(tmp);
-        st.status = L"Could not extract the installer payload.";
-        st.status_error = true;
-        return false;
+        if (rc != 0) {
+            wchar_t windows_dir[MAX_PATH] = {};
+            std::wstring log;
+            if (GetWindowsDirectoryW(windows_dir, MAX_PATH) > 0)
+                log = std::wstring(windows_dir) + L"\\Logs\\LightAPO-install.log";
+            else
+                log = L"the Windows Logs folder";
+            st.status = L"Check " + log + L" for details.";
+            st.status_error = true;
+            return false;
+        }
+        std::wstring self = module_path();
+        std::wstring uninstall_path = uninstall_exe();
+        CopyFileW(self.c_str(), uninstall_path.c_str(), FALSE);
+        register_uninstall();
     }
-    close_running_app();
-    int rc = run_script(tmp + L"\\scripts\\install.ps1", build_install_args(st), tmp);
-    remove_tree(tmp);
-    if (rc != 0) {
-        wchar_t windows_dir[MAX_PATH] = {};
-        std::wstring log;
-        if (GetWindowsDirectoryW(windows_dir, MAX_PATH) > 0)
-            log = std::wstring(windows_dir) + L"\\Logs\\LightAPO-install.log";
-        else
-            log = L"the Windows Logs folder";
-        st.status = L"Check " + log + L" for details.";
-        st.status_error = true;
-        return false;
-    }
-    std::wstring self = module_path();
-    std::wstring uninstall_path = uninstall_exe();
-    CopyFileW(self.c_str(), uninstall_path.c_str(), FALSE);
-    register_uninstall();
 
     std::wstring summary = L"Version " LIGHTAPO_VERSION_WIDE L" installed to " + install_dir() + L"\n";
     if (st.target_all) {
@@ -1499,28 +1539,40 @@ static bool perform_uninstall(SetupState& st)
     InvalidateRect(st.hwnd, nullptr, FALSE);
     UpdateWindow(st.hwnd);
 
-    std::wstring tmp;
-    if (!create_secure_temp_dir(tmp)) {
-        st.status = L"Could not create a secure temporary folder.";
-        st.status_error = true;
-        return false;
-    }
-    if (!extract_payload(tmp)) {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render) {
+        // Tests-only seam: fake job only; no temp files, scripts or registry.
+        if (g_test_script_rc != 0) {
+            st.status = L"Restart Windows and try again.";
+            st.status_error = true;
+            return false;
+        }
+    } else
+#endif
+    {
+        std::wstring tmp;
+        if (!create_secure_temp_dir(tmp)) {
+            st.status = L"Could not create a secure temporary folder.";
+            st.status_error = true;
+            return false;
+        }
+        if (!extract_payload(tmp)) {
+            remove_tree(tmp);
+            st.status = L"Could not extract the uninstaller payload.";
+            st.status_error = true;
+            return false;
+        }
+        close_running_app();
+        int rc = run_script(tmp + L"\\scripts\\uninstall.ps1",
+                            st.opt_remove_data ? L" -RemoveData" : L"", tmp);
         remove_tree(tmp);
-        st.status = L"Could not extract the uninstaller payload.";
-        st.status_error = true;
-        return false;
+        if (rc != 0) {
+            st.status = L"Restart Windows and try again.";
+            st.status_error = true;
+            return false;
+        }
+        RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstallKey);
     }
-    close_running_app();
-    int rc = run_script(tmp + L"\\scripts\\uninstall.ps1",
-                        st.opt_remove_data ? L" -RemoveData" : L"", tmp);
-    remove_tree(tmp);
-    if (rc != 0) {
-        st.status = L"Restart Windows and try again.";
-        st.status_error = true;
-        return false;
-    }
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstallKey);
     st.headline = L"LightAPO was uninstalled.";
     st.status = st.opt_remove_data
         ? L"Audio endpoints restored. Presets, history and settings were removed."

@@ -86,6 +86,126 @@ static bool profile_is_user(const std::string& name)
     return bundled_profile_id(name) == 0;
 }
 
+#ifdef LIGHTAPO_TEST_RENDER
+struct TestProfileEntry {
+    std::string name;
+    LightEqConfig cfg;
+};
+struct TestHistoryItem {
+    std::string label;
+    std::string path;
+    LightEqConfig cfg;
+};
+static std::vector<TestProfileEntry> g_test_profiles;
+static std::vector<TestHistoryItem> g_test_history;
+
+static TestProfileEntry* test_profile_find(const std::string& name)
+{
+    for (TestProfileEntry& e : g_test_profiles)
+        if (_stricmp(e.name.c_str(), name.c_str()) == 0)
+            return &e;
+    return nullptr;
+}
+
+static TestHistoryItem* test_history_find(const std::string& path)
+{
+    for (TestHistoryItem& e : g_test_history)
+        if (e.path == path)
+            return &e;
+    return nullptr;
+}
+
+void test_profile_store_reset()
+{
+    g_test_profiles.clear();
+    g_test_history.clear();
+    auto add = [&](const char* name, double preamp, double bass_gain, double fc) {
+        TestProfileEntry e;
+        e.name = name;
+        e.cfg = default_lighteq_config();
+        e.cfg.preamp_db = preamp;
+        e.cfg.lowshelf_gain_db = bass_gain;
+        e.cfg.lowshelf_fc = fc;
+        e.cfg.clip_present = true;
+        e.cfg.auto_clip = true;
+        g_test_profiles.push_back(e);
+    };
+    add("Default", 0.0, 0.0, 70.0);
+    add("Bass Clarity", -1.0, 3.0, 80.0);
+    add("Classical", 0.0, 0.0, 70.0);
+    add("Dance", -1.0, 4.0, 70.0);
+    add("Jazz", 0.0, 1.0, 90.0);
+    add("Late Night", -2.0, 2.0, 60.0);
+    add("Pop", 0.0, 2.0, 80.0);
+    add("Rock", -2.0, 4.0, 80.0);
+    add("Warm Bass", -1.0, 5.0, 70.0);
+    add("Gaming", 1.0, 2.0, 75.0);
+    add("Movies", -3.0, 6.0, 60.0);
+    add("Work Calls", 0.0, 0.0, 70.0);
+}
+
+bool test_profile_store_has(const std::string& name)
+{
+    return test_profile_find(name) != nullptr;
+}
+
+void test_profile_store_set(const std::string& name, const LightEqConfig& cfg)
+{
+    if (TestProfileEntry* e = test_profile_find(name)) {
+        e->cfg = cfg;
+        return;
+    }
+    g_test_profiles.push_back({ name, cfg });
+}
+
+void test_profile_store_remove(const std::string& name)
+{
+    for (auto it = g_test_profiles.begin(); it != g_test_profiles.end(); ++it) {
+        if (_stricmp(it->name.c_str(), name.c_str()) == 0) {
+            g_test_profiles.erase(it);
+            return;
+        }
+    }
+}
+
+void test_profile_store_rename(const std::string& old_name, const std::string& new_name)
+{
+    if (TestProfileEntry* e = test_profile_find(old_name))
+        e->name = new_name;
+}
+
+size_t test_profile_store_count()
+{
+    return g_test_profiles.size();
+}
+
+std::string test_profile_store_name_at(size_t index)
+{
+    return index < g_test_profiles.size() ? g_test_profiles[index].name : std::string();
+}
+
+void test_history_store_clear()
+{
+    g_test_history.clear();
+}
+
+void test_history_store_add(const std::string& label, const std::string& path,
+                            const LightEqConfig& cfg)
+{
+    g_test_history.push_back({ label, path, cfg });
+}
+
+size_t test_history_store_count()
+{
+    return g_test_history.size();
+}
+
+std::string test_history_store_path_at(size_t index)
+{
+    return index < g_test_history.size() ? g_test_history[index].path : std::string();
+}
+#endif
+
 static bool write_bundled_profile(const std::string& name)
 {
     std::string data;
@@ -104,6 +224,10 @@ static bool write_bundled_profile(const std::string& name)
 
 bool profile_exists(const std::string& name)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return test_profile_store_has(name);
+#endif
     wchar_t path[MAX_PATH];
     if (!profile_path_for(name, path))
         return false;
@@ -112,6 +236,19 @@ bool profile_exists(const std::string& name)
 
 bool load_profile_file(const std::string& name, LightEqConfig* out)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        TestProfileEntry* e = test_profile_find(name);
+        if (!e || !out)
+            return false;
+        *out = e->cfg;
+        if (!profile_is_user(name) && !out->clip_present) {
+            out->auto_clip = true;
+            out->clip_present = true;
+        }
+        return true;
+    }
+#endif
     wchar_t path[MAX_PATH];
     if (!profile_path_for(name, path))
         return false;
@@ -128,6 +265,14 @@ bool load_profile_file(const std::string& name, LightEqConfig* out)
 bool save_profile_file(const std::string& name, const LightEqConfig& cfg, int scope,
                        const PresetMixerState* mixer)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)scope;
+        (void)mixer;
+        test_profile_store_set(name, cfg);
+        return true;
+    }
+#endif
     wchar_t final_path[MAX_PATH];
     if (!profile_path_for(name, final_path))
         return false;
@@ -163,6 +308,10 @@ void apply_loaded_preset(LightEqConfig* live, const LightEqConfig& loaded)
 
 void save_active_profile_name()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return;
+#endif
     FILE* f = nullptr;
     if (_wfopen_s(&f, lighteq_active_profile_path(), L"wb") == 0 && f) {
         fwrite(g_host->profile->c_str(), 1, g_host->profile->size(), f);
@@ -201,6 +350,20 @@ static std::string read_active_profile_name()
 
 void scan_profile_dir()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        std::vector<std::string> names;
+        std::vector<char> flags;
+        for (const TestProfileEntry& e : g_test_profiles) {
+            names.push_back(e.name);
+            flags.push_back(profile_is_user(e.name) ? 1 : 0);
+        }
+        sort_profile_names_sectioned(names, flags);
+        *g_host->profiles = names;
+        g_profile_user_flags = flags;
+        return;
+    }
+#endif
     CreateDirectoryW(lighteq_data_dir(), nullptr);
     CreateDirectoryW(lighteq_profiles_dir(), nullptr);
     if (!profile_exists("Default") &&
@@ -280,6 +443,12 @@ static void history_dir_w(const std::string& profile, wchar_t* out, int cch)
 
 void snapshot_profile(const std::string& profile)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)profile;
+        return;
+    }
+#endif
     wchar_t src[MAX_PATH];
     if (!profile_path_for(profile, src) || GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES)
         return;
@@ -317,6 +486,14 @@ void list_history_files(const std::string& profile)
 {
     std::vector<std::string>& history = *g_host->history_files;
     history.clear();
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)profile;
+        for (const TestHistoryItem& e : g_test_history)
+            history.push_back(e.path);
+        return;
+    }
+#endif
     wchar_t dir[MAX_PATH];
     history_dir_w(profile, dir, MAX_PATH);
     wchar_t pattern[MAX_PATH];
@@ -341,6 +518,31 @@ void list_history_files(const std::string& profile)
 
 bool apply_history_file(HWND hwnd, const std::string& path)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        TestHistoryItem* e = test_history_find(path);
+        if (!e) {
+            g_host->set_status("Could not load snapshot");
+            g_host->invalidate(hwnd);
+            return false;
+        }
+        LightEqConfig cfg = e->cfg;
+        bool enabled = g_host->cfg->enabled;
+        apply_loaded_preset(g_host->cfg, cfg);
+        g_host->cfg->enabled = enabled;
+        if (g_host->refresh_dirty)
+            g_host->refresh_dirty();
+        else
+            *g_host->unsaved = true;
+        KillTimer(hwnd, g_host->save_timer);
+        *g_host->save_pending = false;
+        bool ok = g_host->write_engine_config();
+        g_host->set_status(ok ? "Snapshot loaded - Save to keep"
+                              : "Could not write config.txt");
+        g_host->invalidate(hwnd);
+        return ok;
+    }
+#endif
     std::wstring wpath = g_host->utf8_to_wide(path);
     LightEqConfig cfg;
     if (wpath.empty() || !load_lighteq_config(wpath.c_str(), &cfg)) {
@@ -526,6 +728,21 @@ static void presetwin_reload()
 static void presetwin_reload_history()
 {
     g_presets.history_rows.clear();
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        std::string header = g_profile + " (" + std::to_string(g_test_history.size()) + ")";
+        for (char& c : header)
+            if (c >= 'a' && c <= 'z')
+                c = (char)(c - 'a' + 'A');
+        if (!g_test_history.empty()) {
+            g_presets.history_rows.push_back({ true, header, std::string() });
+            for (const TestHistoryItem& e : g_test_history)
+                g_presets.history_rows.push_back({ false, e.label, e.path });
+        }
+        presetwin_clamp_scroll();
+        return;
+    }
+#endif
     std::wstring root = lighteq_history_dir();
     CreateDirectoryW(root.c_str(), nullptr);
     std::wstring pattern = root + L"\\*";
@@ -583,33 +800,13 @@ static void presetwin_reload_history()
     presetwin_clamp_scroll();
 }
 
-static const char* kIconStar = "\xEE\x9C\xB4"; // U+E734 fallback if the stock icon fails
+static const char* kIconStar = "\xEE\x9C\xB4"; // U+E734 (star, filled)
 
-// Native Windows audio-files stock icon: crisp at row size, unlike a small
-// outline glyph. Loaded once, drawn for every preset/snapshot row.
-static HICON g_preset_stock_icon = nullptr;
-
-static HICON preset_stock_icon()
-{
-    if (!g_preset_stock_icon) {
-        SHSTOCKICONINFO sii{};
-        sii.cbSize = sizeof(sii);
-        if (SUCCEEDED(SHGetStockIconInfo(SIID_AUDIOFILES, SHGFI_ICON | SHGFI_LARGEICON, &sii)))
-            g_preset_stock_icon = sii.hIcon;
-    }
-    return g_preset_stock_icon;
-}
-
+// Shared Fluent/MDL2 star glyph, accent on the current preset/snapshot row.
 static void draw_preset_row_icon(HDC dc, int x, int y, const Theme& theme, bool current)
 {
-    if (HICON icon = preset_stock_icon()) {
-        DrawIconEx(dc, g_host->px((float)x), g_host->px((float)y), icon,
-                   g_host->px(24.0f), g_host->px(24.0f), 0, nullptr, DI_NORMAL);
-    } else {
-        g_host->text(dc, kIconStar, x + 4, y - 8, 16, kPresetRowH,
-                     DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host->icon_font,
-                     current ? theme.accent : theme.text2);
-    }
+    g_host->text(dc, kIconStar, x, y, 24, 24, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                 *g_host->icon_font, current ? theme.accent : theme.text2);
 }
 
 static bool presets_embedded_mode()
@@ -629,8 +826,6 @@ static int preset_header_nav_r()
 
 static bool preset_header_action_hit(int x, int y)
 {
-    if (g_presets.embedded)
-        return false; // No Snapshots/Back button while embedded.
     return x >= preset_header_nav_l() && x <= preset_header_nav_r() &&
            y >= kPresetHeaderNavT && y <= kPresetHeaderNavB;
 }
@@ -699,12 +894,24 @@ static void paint_preset_column(HDC dc, const Theme& theme, int col,
             g_host->fill_round(dc, (float)list_x, (float)y, (float)(list_x + 3),
                                (float)(y + kPresetRowH), 1.5f, theme.accent, nullptr);
         draw_preset_row_icon(dc, list_x + 8, y + 8, theme, current);
-        std::string label = row.label;
-        if (current && *g_host->unsaved)
-            label += " *";
-        g_host->text(dc, label, list_x + 40, y, list_w - 48 - kPresetRowActionAreaW,
-                     kPresetRowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                     *g_host->font, theme.text);
+        const int label_x = list_x + 40;
+        const int label_w = list_w - 48 - kPresetRowActionAreaW;
+        if (current && *g_host->unsaved) {
+            // Keep the unsaved marker visible past the ellipsized name.
+            const int suffix_w = 14;
+            int name_w = label_w - suffix_w;
+            if (name_w < 0)
+                name_w = 0;
+            g_host->text(dc, row.label, label_x, y, name_w, kPresetRowH,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                         *g_host->font, theme.text);
+            g_host->text(dc, " *", label_x + name_w, y, suffix_w, kPresetRowH,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->font, theme.text);
+        } else {
+            g_host->text(dc, row.label, label_x, y, label_w, kPresetRowH,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                         *g_host->font, theme.text);
+        }
         int al = list_x + list_w - kPresetRowActionAreaW;
         bool disabled = preset_row_action_disabled(row.label, PA_DELETE);
         bool ahover = g_presets.hover_action_col == col &&
@@ -714,10 +921,11 @@ static void paint_preset_column(HDC dc, const Theme& theme, int col,
                         g_presets.pressed_action_row == idx &&
                         g_presets.pressed_action_btn == PA_DELETE;
         bool hovered = (ahover || apressed) && !disabled;
-        COLORREF fill = disabled ? theme.control
+        COLORREF fill = disabled ? theme.card
                         : hovered ? (apressed ? preset_shade(theme.accent, 0.82f) : theme.accent)
                         : theme.control;
-        COLORREF border = hovered ? preset_shade(theme.accent, 0.78f) : theme.control_border;
+        COLORREF border = disabled ? theme.card_border
+                          : hovered ? preset_shade(theme.accent, 0.78f) : theme.control_border;
         COLORREF fg = disabled ? theme.text2 : hovered ? theme.on_accent : theme.text;
         g_host->fill_round(dc, (float)al, (float)(y + 8), (float)(al + kPresetRowActionW),
                            (float)(y + 32), 4, fill, &border);
@@ -840,12 +1048,11 @@ static void paint_presets_window(HDC dc)
                  32, 42, 480, 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                  *g_host->small_font, theme.text2);
     int header_btn = g_presets.show_history ? kPresetBackBtn : PA_HISTORY;
-    if (!g_presets.embedded)
-        g_host->plain_button(dc, preset_header_nav_l(), kPresetHeaderNavT,
-                             preset_header_nav_r(), kPresetHeaderNavB,
-                             g_presets.show_history ? "Back" : "Snapshots",
-                             g_presets.hover_btn == header_btn,
-                             g_presets.pressed_btn == header_btn, false);
+    g_host->plain_button(dc, preset_header_nav_l(), kPresetHeaderNavT,
+                         preset_header_nav_r(), kPresetHeaderNavB,
+                         g_presets.show_history ? "Back" : "Snapshots",
+                         g_presets.hover_btn == header_btn,
+                         g_presets.pressed_btn == header_btn, false);
     if (g_presets.embedded)
         g_host->plain_button(dc, 848, kPresetHeaderNavT, 928, kPresetHeaderNavB, "Close",
                              g_presets.hover_btn == kPresetCloseBtn,
@@ -1338,10 +1545,6 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
-        if (g_preset_stock_icon) {
-            DestroyIcon(g_preset_stock_icon);
-            g_preset_stock_icon = nullptr;
-        }
         g_presets.hwnd = nullptr;
         g_presets.embedded = false;
         g_presets.show_history = false;
@@ -1352,6 +1555,12 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 void open_presets_window(HWND owner)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_opened_window = "presets";
+        return;
+    }
+#endif
     if (g_presets.hwnd && IsWindow(g_presets.hwnd)) {
         scan_profile_dir();
         presetwin_reload();
@@ -1375,6 +1584,7 @@ void open_presets_window(HWND owner)
     presetwin_reload();
     HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
     static bool registered = false;
+    const std::string preset_class = lighteq_dev_class_a("LightAPOPresets");
     if (!registered) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof(wc));
@@ -1384,7 +1594,7 @@ void open_presets_window(HWND owner)
                                      : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
         wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
         wc.hbrBackground = nullptr;
-        wc.lpszClassName = "LightAPOPresets";
+        wc.lpszClassName = preset_class.c_str();
         if (!RegisterClassA(&wc))
             return;
         registered = true;
@@ -1418,11 +1628,11 @@ void open_presets_window(HWND owner)
         }
         RECT client;
         GetClientRect(embed_parent, &client);
-        dlg = CreateWindowExA(0, "LightAPOPresets", "LightAPO - Presets",
+        dlg = CreateWindowExA(0, preset_class.c_str(), "LightAPO - Presets",
                               WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, client.right,
                               client.bottom, embed_parent, nullptr, inst, nullptr);
     } else {
-        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPOPresets", "LightAPO - Presets",
+        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, preset_class.c_str(), "LightAPO - Presets",
                               style, x, y, w, h, owner, nullptr, inst, nullptr);
     }
     if (!dlg)

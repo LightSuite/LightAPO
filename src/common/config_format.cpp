@@ -9,6 +9,8 @@
 #include <cstring>
 #include <string>
 
+#include "app_version.h"
+
 static std::wstring program_data_base()
 {
     wchar_t buf[MAX_PATH];
@@ -26,19 +28,133 @@ static std::wstring program_data_base()
     return L"ProgramData";
 }
 
+// DEV mode is set by the GUI (WinMain) or a test harness before the first
+// lighteq_* path call. LIGHTAPO_APO_BUILD is passed only when compiling the
+// APO DLL: there the switch is inert and no DEV literal exists, so audiodg
+// structurally always resolves production (%ProgramData%\LightAPO) paths.
+#ifndef LIGHTAPO_APO_BUILD
+static bool g_dev_mode = false;
+#endif
+
+void lighteq_set_dev_mode(bool dev)
+{
+#ifdef LIGHTAPO_APO_BUILD
+    (void)dev;
+#else
+    g_dev_mode = dev;
+#endif
+}
+
+bool lighteq_dev_mode()
+{
+#ifdef LIGHTAPO_APO_BUILD
+    return false;
+#else
+    return g_dev_mode;
+#endif
+}
+
+const wchar_t* lighteq_reg_key()
+{
+#ifdef LIGHTAPO_APO_BUILD
+    return L"Software\\LightAPO";
+#else
+    return g_dev_mode ? L"Software\\LightAPO-DEV" : L"Software\\LightAPO";
+#endif
+}
+
+#ifndef LIGHTAPO_APO_BUILD
+const wchar_t* lighteq_mutex_name()
+{
+    return g_dev_mode ? L"Local\\LightAPO-DEV.SingleInstance"
+                      : L"Local\\LightAPO.SingleInstance";
+}
+
+const wchar_t* lighteq_aumid()
+{
+    return g_dev_mode ? L"LightSuite.LightAPO-DEV" : L"LightSuite.LightAPO";
+}
+
+std::string lighteq_window_title_a()
+{
+    return g_dev_mode ? std::string("LightAPO v" LIGHTAPO_VERSION_ANSI " (DEV)")
+                      : std::string("LightAPO v" LIGHTAPO_VERSION_ANSI);
+}
+
+std::string lighteq_dev_class_a(const char* prod)
+{
+    std::string name = prod ? prod : "";
+    if (g_dev_mode)
+        name += "-DEV";
+    return name;
+}
+
+std::wstring lighteq_dev_class_w(const wchar_t* prod)
+{
+    std::wstring name = prod ? prod : L"";
+    if (g_dev_mode)
+        name += L"-DEV";
+    return name;
+}
+
+std::string lighteq_tray_tip_text(const char* base)
+{
+    std::string text = base ? base : "LightAPO";
+    if (g_dev_mode)
+        text += " (DEV)";
+    return text;
+}
+#endif
+
+namespace {
+struct DirCache {
+    bool ready = false;
+    bool dev = false;
+    std::wstring base;
+    std::wstring data, profiles, history, active, config, working, meter, flat;
+};
+DirCache& dir_cache()
+{
+    static DirCache c;
+    return c;
+}
+} // namespace
+
 static const std::wstring& data_dir_ref()
 {
-    static const std::wstring dir = []() {
-        std::wstring base = program_data_base();
+    DirCache& c = dir_cache();
+    std::wstring base = program_data_base();
+    const bool dev = lighteq_dev_mode();
+    if (c.ready && c.dev == dev && c.base == base)
+        return c.data;
+    c.ready = true;
+    c.dev = dev;
+    c.base = base;
+#ifndef LIGHTAPO_APO_BUILD
+    if (dev) {
+        // Fail-closed isolation: never the LightEQ legacy fallback in dev.
+        c.data = base + L"\\LightAPO-DEV";
+    } else
+#endif
+    {
         std::wstring new_dir = base + L"\\LightAPO";
-        if (GetFileAttributesW(new_dir.c_str()) != INVALID_FILE_ATTRIBUTES)
-            return new_dir;
-        std::wstring legacy_dir = base + L"\\LightEQ";
-        if (GetFileAttributesW(legacy_dir.c_str()) != INVALID_FILE_ATTRIBUTES)
-            return legacy_dir;
-        return new_dir;
-    }();
-    return dir;
+        if (GetFileAttributesW(new_dir.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            c.data = new_dir;
+        } else {
+            std::wstring legacy_dir = base + L"\\LightEQ";
+            c.data = GetFileAttributesW(legacy_dir.c_str()) != INVALID_FILE_ATTRIBUTES
+                         ? legacy_dir
+                         : new_dir;
+        }
+    }
+    c.profiles = c.data + L"\\profiles";
+    c.history = c.data + L"\\history";
+    c.active = c.data + L"\\active_profile.txt";
+    c.config = c.data + L"\\config.txt";
+    c.working = c.data + L"\\working.txt";
+    c.meter = c.data + L"\\meter.bin";
+    c.flat = c.data + L"\\flat.bin";
+    return c.data;
 }
 
 const wchar_t* lighteq_data_dir()
@@ -48,45 +164,72 @@ const wchar_t* lighteq_data_dir()
 
 const wchar_t* lighteq_profiles_dir()
 {
-    static const std::wstring dir = data_dir_ref() + L"\\profiles";
-    return dir.c_str();
+    data_dir_ref();
+    return dir_cache().profiles.c_str();
 }
 
 const wchar_t* lighteq_history_dir()
 {
-    static const std::wstring dir = data_dir_ref() + L"\\history";
-    return dir.c_str();
+    data_dir_ref();
+    return dir_cache().history.c_str();
 }
 
 const wchar_t* lighteq_active_profile_path()
 {
-    static const std::wstring path = data_dir_ref() + L"\\active_profile.txt";
-    return path.c_str();
+    data_dir_ref();
+    return dir_cache().active.c_str();
 }
 
 const wchar_t* lighteq_config_path()
 {
-    static const std::wstring path = data_dir_ref() + L"\\config.txt";
-    return path.c_str();
+    data_dir_ref();
+    return dir_cache().config.c_str();
 }
 
 const wchar_t* lighteq_working_path()
 {
-    static const std::wstring path = data_dir_ref() + L"\\working.txt";
-    return path.c_str();
+    data_dir_ref();
+    return dir_cache().working.c_str();
 }
 
 const wchar_t* lighteq_meter_path()
 {
-    static const std::wstring path = data_dir_ref() + L"\\meter.bin";
-    return path.c_str();
+    data_dir_ref();
+    return dir_cache().meter.c_str();
 }
 
 const wchar_t* lighteq_flat_path()
 {
-    static const std::wstring path = data_dir_ref() + L"\\flat.bin";
-    return path.c_str();
+    data_dir_ref();
+    return dir_cache().flat.c_str();
 }
+
+#ifndef LIGHTAPO_APO_BUILD
+// Fail-closed check used by the GUI before it touches any data: in DEV every
+// data path must live under the isolated LightAPO-DEV folder and the registry
+// key must be Software\LightAPO-DEV. Production is always considered isolated.
+bool lighteq_dev_isolation_ok()
+{
+    if (!g_dev_mode)
+        return true;
+    const std::wstring data = lighteq_data_dir();
+    const std::wstring leaf = L"LightAPO-DEV";
+    if (data.size() < leaf.size() ||
+        data.compare(data.size() - leaf.size(), leaf.size(), leaf) != 0)
+        return false;
+    if (wcscmp(lighteq_reg_key(), L"Software\\LightAPO-DEV") != 0)
+        return false;
+    const std::wstring prefix = data + L"\\";
+    for (const wchar_t* p : { lighteq_profiles_dir(), lighteq_history_dir(),
+                              lighteq_active_profile_path(), lighteq_config_path(),
+                              lighteq_working_path(), lighteq_meter_path(),
+                              lighteq_flat_path() }) {
+        if (std::wstring(p).compare(0, prefix.size(), prefix) != 0)
+            return false;
+    }
+    return true;
+}
+#endif
 
 std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid)
 {

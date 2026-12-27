@@ -79,4 +79,9 @@ private:
     std::map<std::wstring, PresetMixerApp> pending_apps_;
     bool pending_master_ = false;
     float pending_master_volume_ = 1.0f;
+#ifdef LIGHTAPO_TEST_RENDER
+public:
+    bool test_master_fake_ = false;
+    float test_master_volume_ = 0.5f;
+#endif
 };

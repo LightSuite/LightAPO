@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "rtk_audio.h"
+#include "config_format.h"
 
 #ifndef WAVE_FORMAT_EXTENSIBLE
 #define WAVE_FORMAT_EXTENSIBLE 0xFFFE
@@ -530,6 +531,8 @@ bool rtk_mic_read_volume(float* scalar, bool* muted)
 
 bool rtk_mic_set_volume(float scalar)
 {
+    if (lighteq_dev_mode())
+        return false;
     IMMDevice* dev = open_mic_device();
     if (!dev)
         return false;
@@ -549,6 +552,8 @@ bool rtk_mic_set_volume(float scalar)
 
 bool rtk_mic_set_muted(bool muted)
 {
+    if (lighteq_dev_mode())
+        return false;
     IMMDevice* dev = open_mic_device();
     if (!dev)
         return false;
@@ -583,6 +588,8 @@ bool rtk_mic_read_boost(float* db, float* min_db, float* max_db, float* step_db)
 
 bool rtk_mic_set_boost(float db)
 {
+    if (lighteq_dev_mode())
+        return false;
     IMMDevice* dev = open_mic_device();
     if (!dev)
         return false;
@@ -613,6 +620,8 @@ bool rtk_mic_read_ns(bool* on)
 
 bool rtk_mic_set_ns(bool on)
 {
+    if (lighteq_dev_mode())
+        return false;
     return write_bool_prop(kPkeyMicNs, kPkeyLegacyMicNs, on);
 }
 
@@ -623,6 +632,8 @@ bool rtk_mic_read_aec(bool* on)
 
 bool rtk_mic_set_aec(bool on)
 {
+    if (lighteq_dev_mode())
+        return false;
     return write_bool_prop(kPkeyMicAec, kPkeyLegacyMicAec, on);
 }
 
@@ -669,6 +680,8 @@ bool rtk_mic_get_format(RtkCaptureFormat* format)
 
 bool rtk_mic_set_format(const RtkCaptureFormat& format)
 {
+    if (lighteq_dev_mode())
+        return false;
     if (g_mic_id.empty())
         return false;
     PolicyHandle policy;
@@ -681,6 +694,8 @@ bool rtk_mic_set_format(const RtkCaptureFormat& format)
 
 bool rtk_mic_reset_format()
 {
+    if (lighteq_dev_mode())
+        return false;
     if (g_mic_id.empty())
         return false;
     PolicyHandle policy;
@@ -796,6 +811,8 @@ bool rtk_popup_disabled()
 
 bool rtk_set_popup_disabled(bool disabled)
 {
+    if (lighteq_dev_mode())
+        return false;
     bool ok = write_jd_popup(disabled ? 0u : 1u);
     PropSetHandle ps;
     IRtkPropSet20163* p = ps.query<IRtkPropSet20163>();
@@ -826,6 +843,8 @@ bool rtk_get_recording_separate(bool* separate)
 
 bool rtk_set_recording_separate(bool separate)
 {
+    if (lighteq_dev_mode())
+        return false;
     PropSetHandle ps;
     IRtkPropSet20179* p = ps.query<IRtkPropSet20179>();
     if (!p)
@@ -1132,6 +1151,8 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
 
 bool rtk_retask_jack(unsigned widget, unsigned role)
 {
+    if (lighteq_dev_mode())
+        return false;
     PropSetHandle ps;
     IRtkPropSet20146* p = ps.query<IRtkPropSet20146>();
     if (!p)

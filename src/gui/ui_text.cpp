@@ -52,8 +52,9 @@ void release_target()
 /* Font/format/layout caches (ported from LightMusic): ui_text_draw is
    called ~120 times per paint at up to 30 fps; creating a text format and
    layout per call dominated GUI paint cost. Keys include every dimension
-   that changes the artifact (wrap, alignment, height); width stays out of
-   the layout key for no-wrap text with integer origin compensation.
+   that changes the artifact (wrap, alignment, height, ellipsis width); width
+   stays out of the layout key for plain no-wrap text with integer origin
+   compensation.
    Format/layout pointers are copied by value at fetch time: callers must
    never hold entry pointers across nested cache calls. */
 struct FontDesc {
@@ -309,10 +310,17 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL,
-                                               BOOL, IUnknown*) override
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void* client_drawing_context, FLOAT origin_x,
+                                               FLOAT origin_y, IDWriteInlineObject* inline_object,
+                                               BOOL is_sideways, BOOL is_right_to_left,
+                                               IUnknown* client_drawing_effect) override
     {
-        return S_OK;
+        if (!inline_object)
+            return E_INVALIDARG;
+        // Ellipsis trimming signs are inline objects: the layout asks the
+        // renderer to draw them (re-enters through DrawGlyphRun).
+        return inline_object->Draw(client_drawing_context, this, origin_x, origin_y,
+                                   is_sideways, is_right_to_left, client_drawing_effect);
     }
 
 private:
@@ -378,7 +386,10 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
     key.weight = desc.weight;
     key.horizontal = static_cast<int>(horizontal);
     key.vertical = static_cast<int>(vertical);
-    key.width = wrap ? layout_w : 0;
+    // Trimming needs the exact layout width: with ellipsis the layout trims to
+    // its width, so a cached layout created at another width would either
+    // clip mid-glyph or never trim.
+    key.width = (wrap || use_ellipsis) ? layout_w : 0;
     key.height = layout_h;
     key.ellipsis = use_ellipsis;
     key.text = text;
@@ -421,7 +432,7 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
 
     const LayoutEntry& layout_entry = cached->second;
     int draw_left = rect.left;
-    if (!wrap) {
+    if (!wrap && !use_ellipsis) {
         if (horizontal == DWRITE_TEXT_ALIGNMENT_CENTER)
             draw_left += (layout_w - layout_entry.created_width) / 2;
         else if (horizontal == DWRITE_TEXT_ALIGNMENT_TRAILING)

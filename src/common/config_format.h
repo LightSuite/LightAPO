@@ -53,6 +53,21 @@ struct LightEqConfig {
     PresetMixerState mixer;       // optional mixer section stored in preset files
 };
 
+// GUI/test-only DEV sandbox switch. The APO DLL is compiled with
+// LIGHTAPO_APO_BUILD: the switch is a no-op and dev strings are not compiled
+// into it, so audiodg always resolves production paths.
+void lighteq_set_dev_mode(bool dev);
+bool lighteq_dev_mode();
+const wchar_t* lighteq_reg_key(); // Software\LightAPO, or Software\LightAPO-DEV in dev
+// DEV identity helpers (GUI/test builds only). Production returns the base
+// value unchanged; DEV appends the isolated suffix.
+const wchar_t* lighteq_mutex_name();
+const wchar_t* lighteq_aumid();
+std::string lighteq_window_title_a();
+std::string lighteq_dev_class_a(const char* prod);
+std::wstring lighteq_dev_class_w(const wchar_t* prod);
+std::string lighteq_tray_tip_text(const char* base);
+bool lighteq_dev_isolation_ok();
 const wchar_t* lighteq_data_dir();
 const wchar_t* lighteq_profiles_dir();
 const wchar_t* lighteq_history_dir();

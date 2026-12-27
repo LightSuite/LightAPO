@@ -116,13 +116,13 @@ static const int kProfileL = 404;
 static const int kProfileT = 19;
 static const int kProfileR = 656;
 static const int kProfileB = 51;
-static const int kIgnoreL = 664;
+static const int kIgnoreL = 728;
 static const int kIgnoreT = 19;
-static const int kIgnoreR = 720;
+static const int kIgnoreR = 784;
 static const int kIgnoreB = 51;
-static const int kSaveL = 728;
+static const int kSaveL = 664;
 static const int kSaveT = 19;
-static const int kSaveR = 784;
+static const int kSaveR = 720;
 static const int kSaveB = 51;
 static const int kMixerL = 36;
 static const int kMixerT = 536;
@@ -211,6 +211,7 @@ static const int kConnPopupCardY = 78;
 static const int kConnPopupCardH = 82;
 static const int kConnRetaskCardY = 168;
 static const int kConnRetaskCardH = 184;
+static const int kConnRetaskCardGap = 8;
 static const int kConnJackY = 232;
 static const int kConnJackH = 32;
 static const int kConnJackStep = 34;
@@ -218,10 +219,7 @@ static const int kConnJackBackL = 36;
 static const int kConnJackBackR = 460;
 static const int kConnJackFrontL = 472;
 static const int kConnJackFrontR = 920;
-static const int kConnRecCardY = 360;
 static const int kConnRecCardH = 142;
-static const int kConnRecTieT = 398;
-static const int kConnRecSepT = 444;
 static const int kConnRecH = 44;
 
 // Recorder module layout (main page, below peak meter).
@@ -660,11 +658,21 @@ static int mic_control_at(int x, int y)
     return MIC_CTL_NONE;
 }
 
+static int connector_row_cap()
+{
+    // Keep the Recording Device card fully on the page for any pin count.
+    const int rec_reserve = kConnRecCardH + kConnRetaskCardGap + 8;
+    const int bottom_limit = kClientH - rec_reserve;
+    const int rows = (bottom_limit - 20 - kConnJackY - kConnJackH) / kConnJackStep + 1;
+    return rows < 1 ? 1 : rows;
+}
+
 static bool connector_jack_rect(int index, int* l, int* t, int* r, int* b)
 {
     if (index < 0 || index >= (int)g_conn_pins.size())
         return false;
     int back_row = 0, front_row = 0;
+    const int cap = connector_row_cap();
     for (int i = 0; i <= index; i++) {
         int row = 0;
         if (g_conn_pins[i].front)
@@ -672,6 +680,8 @@ static bool connector_jack_rect(int index, int* l, int* t, int* r, int* b)
         else
             row = back_row++;
         if (i == index) {
+            if (row >= cap)
+                return false;
             bool front = g_conn_pins[i].front;
             *l = front ? kConnJackFrontL : kConnJackBackL;
             *r = front ? kConnJackFrontR : kConnJackBackR;
@@ -683,15 +693,43 @@ static bool connector_jack_rect(int index, int* l, int* t, int* r, int* b)
     return false;
 }
 
+static int connector_retask_card_h()
+{
+    int back = 0, front = 0;
+    for (const RtkJackPin& pin : g_conn_pins) {
+        if (pin.front)
+            front++;
+        else
+            back++;
+    }
+    int rows = back > front ? back : front;
+    if (rows < 3)
+        rows = 3;
+    const int cap = connector_row_cap();
+    if (rows > cap)
+        rows = cap;
+    const int bottom = kConnJackY + (rows - 1) * kConnJackStep + kConnJackH + 20;
+    int h = bottom - kConnRetaskCardY;
+    return h < kConnRetaskCardH ? kConnRetaskCardH : h;
+}
+
+static int connector_rec_card_y()
+{
+    return kConnRetaskCardY + connector_retask_card_h() + kConnRetaskCardGap;
+}
+
+static int connector_rec_tie_t() { return connector_rec_card_y() + 38; }
+static int connector_rec_sep_t() { return connector_rec_card_y() + 84; }
+
 static int connector_control_at(int x, int y)
 {
     if (!g_realtek_detected)
         return CONN_CTL_NONE;
     if (point_in(x, y, 28, kConnPopupCardY + 2, 932, kConnPopupCardY + kConnPopupCardH - 2))
         return CONN_CTL_POPUP;
-    if (point_in(x, y, 28, kConnRecTieT, 932, kConnRecTieT + kConnRecH))
+    if (point_in(x, y, 28, connector_rec_tie_t(), 932, connector_rec_tie_t() + kConnRecH))
         return CONN_CTL_REC_TIE;
-    if (point_in(x, y, 28, kConnRecSepT, 932, kConnRecSepT + kConnRecH))
+    if (point_in(x, y, 28, connector_rec_sep_t(), 932, connector_rec_sep_t() + kConnRecH))
         return CONN_CTL_REC_SEP;
     for (int i = 0; i < (int)g_conn_pins.size(); i++) {
         int l, t, r, b;
@@ -764,6 +802,27 @@ static std::string wide_to_utf8(const std::wstring& w);
 static std::wstring utf8_to_wide(const std::string& s);
 static HWND g_main_hwnd = nullptr;
 
+#ifdef LIGHTAPO_TEST_RENDER
+// Tests-only windowless flow harness seams. Production builds never define
+// LIGHTAPO_TEST_RENDER, so none of this exists there.
+struct PromptState;
+static bool g_test_flow_mode = false;
+static std::string g_test_opened_window;
+static void (*g_test_prompt_driver)(PromptState* st) = nullptr;
+void test_profile_store_reset();
+bool test_profile_store_has(const std::string& name);
+void test_profile_store_set(const std::string& name, const LightEqConfig& cfg);
+void test_profile_store_remove(const std::string& name);
+void test_profile_store_rename(const std::string& old_name, const std::string& new_name);
+size_t test_profile_store_count();
+std::string test_profile_store_name_at(size_t index);
+void test_history_store_clear();
+void test_history_store_add(const std::string& label, const std::string& path,
+                            const LightEqConfig& cfg);
+size_t test_history_store_count();
+std::string test_history_store_path_at(size_t index);
+#endif
+
 static bool open_meter_shared()
 {
     if (g_meter)
@@ -812,6 +871,12 @@ static void close_meter_shared()
 
 static bool save_atomic(const LightEqConfig& cfg)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)cfg;
+        return true;
+    }
+#endif
     CreateDirectoryW(lighteq_data_dir(), nullptr);
     const wchar_t* final_path = lighteq_config_path();
     wchar_t tmp_path[MAX_PATH];
@@ -870,18 +935,53 @@ static bool prompt_point_in(int x, int y, int l, int t, int r, int b)
     return x >= l && x <= r && y >= t && y <= b;
 }
 
+// 1 = OK, 2 = Cancel, 0 = outside. Shared by the real prompt proc and the
+// windowless flow harness.
+static int prompt_button_at(const PromptState* st, int x, int y)
+{
+    if (!st)
+        return 0;
+    const int ok_l = st->alert ? kPromptAlertOkL : kPromptOkL;
+    const int ok_r = st->alert ? kPromptAlertOkR : kPromptOkR;
+    if (prompt_point_in(x, y, ok_l, 98, ok_r, 128))
+        return 1;
+    if (!st->alert && prompt_point_in(x, y, kPromptCancelL, 98, kPromptCancelR, 128))
+        return 2;
+    return 0;
+}
+
+// Enter confirms; Escape cancels, or confirms an alert (single OK button).
+static int prompt_key_command(const PromptState* st, WPARAM vk)
+{
+    if (vk == VK_RETURN)
+        return IDOK;
+    if (vk == VK_ESCAPE)
+        return (st && st->alert) ? IDOK : IDCANCEL;
+    return 0;
+}
+
+static void finish_prompt_state(PromptState* st, bool ok, const std::string& edit_text)
+{
+    if (!st)
+        return;
+    if (ok && st->input)
+        st->result = edit_text;
+    st->ok = ok;
+}
+
 static void finish_prompt(HWND dlg, PromptState* st, bool ok)
 {
     if (!st) {
         DestroyWindow(dlg);
         return;
     }
+    std::string edit_text;
     if (ok && st->input && st->edit) {
         wchar_t buf[256] = {};
         GetWindowTextW(st->edit, buf, 256);
-        st->result = wide_to_utf8(buf);
+        edit_text = wide_to_utf8(buf);
     }
-    st->ok = ok;
+    finish_prompt_state(st, ok, edit_text);
     DestroyWindow(dlg);
 }
 
@@ -960,14 +1060,12 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         int x = (int)std::lround((short)LOWORD(lp) / g_scale);
         int y = (int)std::lround((short)HIWORD(lp) / g_scale);
-        int ok_l = st->alert ? kPromptAlertOkL : kPromptOkL;
-        int ok_r = st->alert ? kPromptAlertOkR : kPromptOkR;
-        if (prompt_point_in(x, y, ok_l, 98, ok_r, 128)) {
+        const int btn = prompt_button_at(st, x, y);
+        if (btn == 1) {
             st->pressed_ok = true;
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
-        } else if (!st->alert &&
-                   prompt_point_in(x, y, kPromptCancelL, 98, kPromptCancelR, 128)) {
+        } else if (btn == 2) {
             st->pressed_cancel = true;
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -979,11 +1077,9 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         int x = (int)std::lround((short)LOWORD(lp) / g_scale);
         int y = (int)std::lround((short)HIWORD(lp) / g_scale);
-        int ok_l = st->alert ? kPromptAlertOkL : kPromptOkL;
-        int ok_r = st->alert ? kPromptAlertOkR : kPromptOkR;
-        bool ok_click = st->pressed_ok && prompt_point_in(x, y, ok_l, 98, ok_r, 128);
-        bool cancel_click = !st->alert && st->pressed_cancel &&
-                            prompt_point_in(x, y, kPromptCancelL, 98, kPromptCancelR, 128);
+        const int btn = prompt_button_at(st, x, y);
+        bool ok_click = st->pressed_ok && btn == 1;
+        bool cancel_click = st->pressed_cancel && btn == 2;
         st->pressed_ok = st->pressed_cancel = false;
         if (GetCapture() == hwnd)
             ReleaseCapture();
@@ -1026,7 +1122,29 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 static bool run_prompt(HWND owner, const char* title, const char* label, const char* initial,
                        bool input, const char* ok_text, bool alert, std::string* out)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        // Windowless flow driver: same PromptState, button geometry and key
+        // mapping as the real dialog, but no window is created or shown.
+        PromptState st = {};
+        st.label = label;
+        st.initial = initial ? initial : "";
+        st.ok_text = ok_text ? ok_text : "OK";
+        st.cancel_text = alert ? "" : "Cancel";
+        st.input = input;
+        st.alert = alert;
+        st.ok = false;
+        if (g_test_prompt_driver)
+            g_test_prompt_driver(&st);
+        if (!st.ok)
+            return false;
+        if (out)
+            *out = st.result;
+        return true;
+    }
+#endif
     static bool registered = false;
+    const std::string prompt_class = lighteq_dev_class_a("LightAPOPrompt");
     HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
     if (!registered) {
         WNDCLASSA wc;
@@ -1036,7 +1154,7 @@ static bool run_prompt(HWND owner, const char* title, const char* label, const c
         wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
         wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
         wc.hbrBackground = nullptr;
-        wc.lpszClassName = "LightAPOPrompt";
+        wc.lpszClassName = prompt_class.c_str();
         if (!RegisterClassA(&wc))
             return false;
         registered = true;
@@ -1070,7 +1188,7 @@ static bool run_prompt(HWND owner, const char* title, const char* label, const c
         y = work.top + (work.bottom - work.top - h) / 2;
     }
 
-    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, "LightAPOPrompt", title,
+    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, prompt_class.c_str(), title,
                                style, x, y, w, h, owner, nullptr, inst, &st);
     if (!dlg) {
         if (st.edit_brush)
@@ -1097,12 +1215,9 @@ static bool run_prompt(HWND owner, const char* title, const char* label, const c
     MSG msg;
     while (IsWindow(dlg) && GetMessageA(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd))) {
-            if (msg.wParam == VK_RETURN) {
-                SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
-                continue;
-            }
-            if (msg.wParam == VK_ESCAPE) {
-                SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(st.alert ? IDOK : IDCANCEL, BN_CLICKED), 0);
+            const int cmd = prompt_key_command(&st, msg.wParam);
+            if (cmd != 0) {
+                SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(cmd, BN_CLICKED), 0);
                 continue;
             }
         }
@@ -1249,6 +1364,11 @@ static bool save_current_preset_file(const std::string& name)
     PresetMixerState mixer;
     if (g_preset_scope >= kPresetScopeMixer)
         mixer_capture_preset(&mixer);
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return save_profile_file(name, out, g_preset_scope,
+                                 g_preset_scope >= kPresetScopeMixer ? &mixer : nullptr);
+#endif
     return save_profile_file(name, out, g_preset_scope,
                              g_preset_scope >= kPresetScopeMixer ? &mixer : nullptr);
 }
@@ -1394,12 +1514,24 @@ static PresetActionResult action_rename_named(HWND hwnd, const std::string& targ
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
-    wchar_t old_path[MAX_PATH], new_path[MAX_PATH];
-    if (!profile_path_for(target, old_path) || !profile_path_for(name, new_path) ||
-        !MoveFileExW(old_path, new_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        set_status("Could not rename preset");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        if (!test_profile_store_has(target)) {
+            set_status("Could not rename preset");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return PresetActionResult::Failed;
+        }
+        test_profile_store_rename(target, name);
+    } else
+#endif
+    {
+        wchar_t old_path[MAX_PATH], new_path[MAX_PATH];
+        if (!profile_path_for(target, old_path) || !profile_path_for(name, new_path) ||
+            !MoveFileExW(old_path, new_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            set_status("Could not rename preset");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return PresetActionResult::Failed;
+        }
     }
     if (_stricmp(g_profile.c_str(), target.c_str()) == 0) {
         g_profile = name;
@@ -1430,11 +1562,23 @@ static PresetActionResult action_delete_named(HWND hwnd, const std::string& del)
     if (!prompt_confirm(hwnd, "Delete preset", q, "Delete"))
         return PresetActionResult::Cancelled;
     snapshot_profile(del);
-    wchar_t path[MAX_PATH];
-    if (!profile_path_for(del, path) || !DeleteFileW(path)) {
-        set_status("Could not delete preset");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        if (!test_profile_store_has(del)) {
+            set_status("Could not delete preset");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return PresetActionResult::Failed;
+        }
+        test_profile_store_remove(del);
+    } else
+#endif
+    {
+        wchar_t path[MAX_PATH];
+        if (!profile_path_for(del, path) || !DeleteFileW(path)) {
+            set_status("Could not delete preset");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return PresetActionResult::Failed;
+        }
     }
     bool was_active = _stricmp(g_profile.c_str(), del.c_str()) == 0;
     scan_profile_dir();
@@ -1599,8 +1743,12 @@ static void show_profile_menu(HWND hwnd)
 
 static DWORD reg_get_dword(const wchar_t* name, DWORD def)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return def;
+#endif
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, KEY_READ, &key) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, lighteq_reg_key(), 0, KEY_READ, &key) != ERROR_SUCCESS)
         return def;
     DWORD value = def, size = sizeof(value), type = 0;
     if (RegQueryValueExW(key, name, nullptr, &type, (BYTE*)&value, &size) != ERROR_SUCCESS ||
@@ -1612,8 +1760,15 @@ static DWORD reg_get_dword(const wchar_t* name, DWORD def)
 
 static void reg_set_dword(const wchar_t* name, DWORD value)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)name;
+        (void)value;
+        return;
+    }
+#endif
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, nullptr, 0,
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, lighteq_reg_key(), 0, nullptr, 0,
                         KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value));
@@ -1632,8 +1787,12 @@ static void set_quick_panel_enabled(bool enabled)
 
 static std::wstring reg_get_string(const wchar_t* name)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return std::wstring();
+#endif
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, KEY_READ, &key) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, lighteq_reg_key(), 0, KEY_READ, &key) != ERROR_SUCCESS)
         return std::wstring();
     DWORD type = 0, size = 0;
     std::wstring value;
@@ -1654,8 +1813,15 @@ static std::wstring reg_get_string(const wchar_t* name)
 
 static void reg_set_string(const wchar_t* name, const std::wstring& value)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)name;
+        (void)value;
+        return;
+    }
+#endif
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, nullptr, 0,
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, lighteq_reg_key(), 0, nullptr, 0,
                         KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, name, 0, REG_SZ, (const BYTE*)value.c_str(),
@@ -1689,6 +1855,12 @@ static std::wstring utf8_to_wide(const std::string& s)
 
 static void log_line(const char* fmt, ...)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)fmt;
+        return;
+    }
+#endif
     wchar_t path[MAX_PATH];
     if (swprintf_s(path, MAX_PATH, L"%s\\lightapo.log", lighteq_data_dir()) <= 0)
         return;
@@ -1716,6 +1888,8 @@ static void log_line(const char* fmt, ...)
 
 static bool is_startup_enabled()
 {
+    if (lighteq_dev_mode())
+        return false;
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       0, KEY_READ, &key) != ERROR_SUCCESS)
@@ -1742,6 +1916,8 @@ static bool is_startup_enabled()
 
 static void set_startup_enabled(HWND hwnd, bool enable)
 {
+    if (lighteq_dev_mode())
+        return;
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                         0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
@@ -1906,6 +2082,8 @@ static bool mpo_disabled()
 
 static bool run_elevated_reg(const wchar_t* args)
 {
+    if (lighteq_dev_mode())
+        return false;
     wchar_t reg_exe[MAX_PATH];
     if (GetSystemDirectoryW(reg_exe, MAX_PATH) == 0)
         return false;
@@ -1941,8 +2119,20 @@ static bool set_mpo_disabled(bool disable)
     return disable ? mpo_disabled() : !mpo_disabled();
 }
 
+#ifdef LIGHTAPO_TEST_RENDER
+// Tests render seam: fake switch states so paint never reads registry/COM.
+static bool g_fake_settings_enabled = false;
+static bool g_fake_settings[16] = {};
+#endif
+
 static bool setting_is_on(int id)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_fake_settings_enabled)
+        return id >= SETTINGS_ID_STARTUP && id < SETTINGS_ID_STARTUP + 16
+                   ? g_fake_settings[id - SETTINGS_ID_STARTUP]
+                   : false;
+#endif
     switch (id) {
     case SETTINGS_ID_REALTEK_POPUP: return g_realtek_detected && rtk_popup_disabled();
     case SETTINGS_ID_MPO: return mpo_disabled();
@@ -2032,6 +2222,15 @@ static bool mic_format_same(const RtkCaptureFormat& a, const RtkCaptureFormat& b
 
 static void refresh_microphone_state()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        // Flow harness: keep the fake microphone state, never touch COM.
+        g_mic_hover = MIC_CTL_NONE;
+        g_mic_pressed = MIC_CTL_NONE;
+        g_mic_dragging_volume = false;
+        return;
+    }
+#endif
     g_mic_available = rtk_audio_init() && !rtk_mic_endpoint_id().empty();
     if (!g_mic_available) {
         g_mic_boost_ok = false;
@@ -2086,6 +2285,12 @@ static void refresh_connectors_state()
 {
     g_conn_hover = CONN_CTL_NONE;
     g_conn_pressed = CONN_CTL_NONE;
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        // Flow harness: keep the fake connector state, never touch COM.
+        return;
+    }
+#endif
     if (!g_realtek_detected) {
         g_conn_popup_disabled = false;
         g_realtek_popup_disabled = false;
@@ -2294,6 +2499,8 @@ static DWORD WINAPI update_check_thread(LPVOID param)
 
 static void start_update_check(HWND hwnd, bool manual)
 {
+    if (lighteq_dev_mode())
+        return;
     if (g_update_checking)
         return;
     g_update_checking = true;
@@ -2332,6 +2539,8 @@ static void notify_update_once(HWND hwnd)
 
 static void maybe_auto_update_check(HWND hwnd)
 {
+    if (lighteq_dev_mode())
+        return;
     if (!g_update_auto || g_update_checking)
         return;
     DWORD now = (DWORD)time(nullptr);
@@ -2529,6 +2738,12 @@ static void toggle_recorder_output(HWND hwnd)
 
 static void open_recorder_setup(HWND hwnd)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_opened_window = "setup";
+        return;
+    }
+#endif
     RecorderSetupHost host;
     host.icon_big = g_icon_big;
     host.icon_small = g_icon_small;
@@ -3017,6 +3232,10 @@ static void remember_config_stamp()
 // unsaved edits survive closing and reopening the app.
 static bool save_working_state()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return true;
+#endif
     LightEqConfig out = g_cfg;
     out.preamp_db = g_manual_preamp_db;
     out.auto_clip = g_clip_guard;
@@ -3043,6 +3262,10 @@ static bool save_working_state()
 
 static bool write_engine_config()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return true;
+#endif
     LightEqConfig out = g_cfg;
     if (!out.enabled) {
         bool limiter = out.limiter_enabled;
@@ -3065,6 +3288,12 @@ static bool write_engine_config()
 
 static void check_external_config_change(HWND hwnd)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)hwnd;
+        return;
+    }
+#endif
     if (g_drag_kind != DRAG_NONE || g_save_pending)
         return;
     ULONGLONG mtime = 0;
@@ -3347,6 +3576,12 @@ static void mixer_mark_unsaved()
 
 static void open_mixer(HWND hwnd)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_opened_window = "mixer";
+        return;
+    }
+#endif
     MixerHost host;
     host.owner = hwnd;
     host.icon_big = g_icon_big;
@@ -3405,10 +3640,24 @@ static void draw_profile_button(HDC dc)
     const int pr = profile_r();
     fill_round(dc, (float)kProfileL, (float)kProfileT, (float)pr, (float)kProfileB, 4,
                fill, &g_theme.control_border);
-    std::string label = g_profile + (g_unsaved ? " *" : "");
-    draw_text(dc, label, kProfileL + 10, kProfileT, pr - kProfileL - 34,
-              kProfileB - kProfileT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_font, g_theme.text);
+    const int text_l = kProfileL + 10;
+    const int text_w = pr - kProfileL - 34;
+    if (g_unsaved) {
+        // Keep the unsaved marker visible even when the name is ellipsized.
+        const int suffix_w = 14;
+        int name_w = text_w - suffix_w;
+        if (name_w < 0)
+            name_w = 0;
+        draw_text(dc, g_profile, text_l, kProfileT, name_w, kProfileB - kProfileT,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+                  g_theme.text);
+        draw_text(dc, " *", text_l + name_w, kProfileT, suffix_w, kProfileB - kProfileT,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    } else {
+        draw_text(dc, g_profile, text_l, kProfileT, text_w, kProfileB - kProfileT,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+                  g_theme.text);
+    }
 
     draw_chevron(dc, pr - 16, (kProfileT + kProfileB) / 2, false);
 }
@@ -3431,7 +3680,7 @@ static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* t
                     : hover ? shade_color(base, 1.10f) : base;
     COLORREF border = shade_color(base, 0.78f);
     fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &border);
-    COLORREF text_color = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    COLORREF text_color = g_theme.on_accent;
     draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
               g_button_font, text_color);
 }
@@ -3900,7 +4149,7 @@ static void paint_settings(HDC dc)
     COLORREF status_color = g_theme.text;
     if (available) {
         status_line = "Update available: v" + g_update_latest;
-        status_color = g_theme.green;
+        status_color = g_theme.accent;
         hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
                     ". Open the release page to download and install the new version.";
     } else if (checking) {
@@ -4106,9 +4355,10 @@ static void paint_connectors(HDC dc)
     draw_switch(dc, 880, kConnPopupCardY + 30, g_conn_popup_disabled, !g_realtek_detected);
 
     // Connector retasking.
-    draw_card_rect(dc, kCardX, kConnRetaskCardY, kCardW, kConnRetaskCardH);
-    draw_text(dc, "Connector Retasking", 44, kConnRetaskCardY + 8, 400, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    const int retask_h = connector_retask_card_h();
+    draw_card_rect(dc, kCardX, kConnRetaskCardY, kCardW, retask_h);
+    draw_text(dc, "Connector Retasking", 44, kConnRetaskCardY + 8, 400, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_text(dc, "Back Panel", 44, kConnRetaskCardY + 36, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_text(dc, "Front Panel", 480, kConnRetaskCardY + 36, 300, 16,
@@ -4131,19 +4381,22 @@ static void paint_connectors(HDC dc)
         fill_circle(dc, (float)(l + 18), (float)cy, 6.0f, connector_role_color(g_conn_pins[i]),
                     &g_theme.control_border);
         draw_text(dc, rtk_role_name(g_conn_pins[i].role), l + 34, t, r - l - 60, b - t,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
         draw_chevron(dc, r - 18, cy, false);
     }
 
     // Recording device mode.
-    draw_card_rect(dc, kCardX, kConnRecCardY, kCardW, kConnRecCardH);
-    draw_text(dc, "Recording Device", 44, kConnRecCardY + 10, 400, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    const int rec_y = connector_rec_card_y();
+    const int rec_tie_t = connector_rec_tie_t();
+    const int rec_sep_t = connector_rec_sep_t();
+    draw_card_rect(dc, kCardX, rec_y, kCardW, kConnRecCardH);
+    draw_text(dc, "Recording Device", 44, rec_y + 8, 400, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     struct RecOption { int top; bool selected; int ctl; const char* label; };
     RecOption opts[2] = {
-        { kConnRecTieT, !g_conn_rec_separate, CONN_CTL_REC_TIE,
+        { rec_tie_t, !g_conn_rec_separate, CONN_CTL_REC_TIE,
           "Tie up same type of input jacks, i.e. line-in or microphone, as an input device." },
-        { kConnRecSepT, g_conn_rec_separate, CONN_CTL_REC_SEP,
+        { rec_sep_t, g_conn_rec_separate, CONN_CTL_REC_SEP,
           "Separate all input jacks as independent input devices." }
     };
     for (int i = 0; i < 2; i++) {
@@ -4240,10 +4493,13 @@ static void draw_header_panel(HDC dc)
     Gdiplus::Pen zero_pen(gp(g_theme.card_border), 1.0f);
     g.DrawLine(&zero_pen, l, mid, r, mid);
 
+    // Fill between the curve and the 0 dB line (deviation from flat), so a flat
+    // response stays a hairline at every DPI instead of a band under the line.
     Gdiplus::GraphicsPath fill_path;
+    fill_path.SetFillMode(Gdiplus::FillModeWinding);
     fill_path.AddLines(pts, N);
-    fill_path.AddLine(pts[N - 1], Gdiplus::PointF(pts[N - 1].X, b));
-    fill_path.AddLine(Gdiplus::PointF(pts[N - 1].X, b), Gdiplus::PointF(pts[0].X, b));
+    fill_path.AddLine(pts[N - 1], Gdiplus::PointF(pts[N - 1].X, mid));
+    fill_path.AddLine(Gdiplus::PointF(pts[N - 1].X, mid), Gdiplus::PointF(pts[0].X, mid));
     fill_path.CloseFigure();
     Gdiplus::Color fill_color((BYTE)58, GetRValue(curve_color), GetGValue(curve_color), GetBValue(curve_color));
     Gdiplus::SolidBrush fill_brush(fill_color);
@@ -4290,10 +4546,14 @@ static void paint_recorder_module(HDC dc)
     draw_plain_button(dc, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB, "Recordings",
                       g_rec_hover == REC_CTL_LIST, g_rec_pressed == REC_CTL_LIST, false);
 
-    draw_action_button(dc, kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB,
-                       recording ? "Stop" : "Record",
-                       recording ? RGB(196, 43, 28) : g_theme.accent,
-                       g_rec_hover == REC_CTL_RECORD, g_rec_pressed == REC_CTL_RECORD);
+    if (recording) {
+        draw_plain_button(dc, kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB, "Stop",
+                          g_rec_hover == REC_CTL_RECORD, g_rec_pressed == REC_CTL_RECORD, false);
+    } else {
+        draw_action_button(dc, kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB, "Record",
+                           g_theme.accent, g_rec_hover == REC_CTL_RECORD,
+                           g_rec_pressed == REC_CTL_RECORD);
+    }
 
     draw_plain_button(dc, kRecPauseL, kRecPauseT, kRecPauseR, kRecPauseB,
                       paused ? "Resume" : "Pause",
@@ -4454,13 +4714,14 @@ static COLORREF blend_color(COLORREF base, COLORREF tint, float amount)
                mix(GetBValue(base), GetBValue(tint)));
 }
 
-static void load_theme()
+static void load_theme(int force_dark = -1)
 {
     DWORD light = 1, size = sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER,
                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                  L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-    g_dark = light == 0;
+    // force_dark >= 0 only from the tests render mode; production uses -1.
+    g_dark = force_dark >= 0 ? force_dark != 0 : light == 0;
 
     if (g_dark) {
         g_theme = { RGB(32, 32, 32), RGB(43, 43, 43), RGB(29, 29, 29),
@@ -5093,11 +5354,26 @@ static void quick_panel_paint(QuickPanelState* f, HDC dc, int w, int h)
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     const int value_l = rPreset.left + 56;
     const int value_r = quick_shift_rect(f, f->rc_preset_prev).left - 8;
-    std::string preset_label = (g_profile.empty() ? std::string("Default") : g_profile) +
-                               (g_unsaved ? " *" : "");
-    draw_text(dc, preset_label, value_l, rPreset.top, value_r - value_l,
-              rPreset.bottom - rPreset.top,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
+    std::string preset_label = g_profile.empty() ? std::string("Default") : g_profile;
+    const int preset_w = value_r - value_l;
+    if (g_unsaved) {
+        const int suffix_w = 14;
+        int name_w = preset_w - suffix_w;
+        if (name_w < 0)
+            name_w = 0;
+        draw_text(dc, preset_label, value_l, rPreset.top, name_w,
+                  rPreset.bottom - rPreset.top,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+                  g_theme.text);
+        draw_text(dc, " *", value_l + name_w, rPreset.top, suffix_w,
+                  rPreset.bottom - rPreset.top, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                  g_font, g_theme.text);
+    } else {
+        draw_text(dc, preset_label, value_l, rPreset.top, preset_w,
+                  rPreset.bottom - rPreset.top,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+                  g_theme.text);
+    }
     const bool can_cycle = quick_can_cycle_preset();
     for (int i = 0; i < 2; i++) {
         const int hit = i == 0 ? QUICK_HIT_PRESET_PREV : QUICK_HIT_PRESET_NEXT;
@@ -5403,16 +5679,11 @@ static void lightlink_handle_command(const char* cmd, const char* arg, void* use
     lightlink_publish_state();
 }
 
-static LRESULT CALLBACK quick_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+// Real quick-panel message handler; the window proc only resolves the state
+// pointer, so the windowless flow harness can drive the same code directly.
+static LRESULT quick_panel_dispatch(QuickPanelState* f, HWND hwnd, UINT msg, WPARAM wp,
+                                    LPARAM lp)
 {
-    QuickPanelState* f = (QuickPanelState*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
-    if (msg == WM_NCCREATE) {
-        CREATESTRUCTA* cs = (CREATESTRUCTA*)lp;
-        f = (QuickPanelState*)cs->lpCreateParams;
-        f->hwnd = hwnd;
-        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)f);
-        return TRUE;
-    }
     if (!f)
         return DefWindowProcA(hwnd, msg, wp, lp);
     switch (msg) {
@@ -5671,13 +5942,26 @@ static LRESULT CALLBACK quick_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+static LRESULT CALLBACK quick_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    QuickPanelState* f = (QuickPanelState*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (msg == WM_NCCREATE) {
+        CREATESTRUCTA* cs = (CREATESTRUCTA*)lp;
+        f = (QuickPanelState*)cs->lpCreateParams;
+        f->hwnd = hwnd;
+        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)f);
+        return TRUE;
+    }
+    return quick_panel_dispatch(f, hwnd, msg, wp, lp);
+}
+
 static int show_tray_quick_panel(POINT anchor)
 {
     static bool registered = false;
     static bool open = false;
     if (open)
         return 0;
-    const char* cls = "LightAPOTrayFlyout";
+    const std::string cls = lighteq_dev_class_a("LightAPOTrayFlyout");
     if (!registered) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof(wc));
@@ -5685,7 +5969,7 @@ static int show_tray_quick_panel(POINT anchor)
         wc.lpfnWndProc = quick_panel_proc;
         wc.hInstance = GetModuleHandleA(nullptr);
         wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
-        wc.lpszClassName = cls;
+        wc.lpszClassName = cls.c_str();
         if (!RegisterClassA(&wc))
             return 0;
         registered = true;
@@ -5734,7 +6018,7 @@ static int show_tray_quick_panel(POINT anchor)
         phys_h = px((float)f.height);
     }
 
-    HWND hwnd = CreateWindowExA(WS_EX_TOOLWINDOW, cls, "LightAPO", WS_POPUP | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExA(WS_EX_TOOLWINDOW, cls.c_str(), "LightAPO", WS_POPUP | WS_CLIPCHILDREN,
                                 0, 0, phys_w, phys_h, nullptr, nullptr,
                                 GetModuleHandleA(nullptr), &f);
     if (!hwnd)
@@ -5846,7 +6130,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTimer(hwnd, TIMER_CONFIG_WATCH, 1000, nullptr);
         SetTimer(hwnd, TIMER_LINK, 1000, nullptr);
         lightlink_publish_state();
-        if (!RegisterHotKey(hwnd, kRecHotkeyId, kRecHotkeyMods, kRecHotkeyVk))
+        if (!lighteq_dev_mode() && !RegisterHotKey(hwnd, kRecHotkeyId, kRecHotkeyMods, kRecHotkeyVk))
             log_line("recorder hotkey Ctrl+Alt+R is already in use");
         return 0;
 
@@ -6902,12 +7186,21 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 // The mutex is held until the process exits.
 static bool claim_single_instance(bool show_existing)
 {
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightAPO.SingleInstance");
+    const wchar_t* mutex_name = lighteq_mutex_name();
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, mutex_name);
+    if (lighteq_dev_mode() && !mutex) {
+        MessageBoxW(nullptr,
+                    L"LightAPO DEV could not create its single-instance mutex. "
+                    L"Aborting instead of risking the installed app's instance.",
+                    L"LightAPO DEV", MB_ICONERROR | MB_OK);
+        return false;
+    }
     if (!mutex || GetLastError() != ERROR_ALREADY_EXISTS)
         return true;
     // The other instance may still be starting or closing, so retry for a moment.
+    const std::string class_name = lighteq_dev_class_a("LightAPOWindow");
     for (int i = 0; i < 30; i++) {
-        HWND existing = FindWindowA("LightAPOWindow", nullptr);
+        HWND existing = FindWindowA(class_name.c_str(), nullptr);
         if (existing) {
             if (show_existing) {
                 DWORD pid = 0;
@@ -6981,6 +7274,34 @@ static void bind_presets_host()
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     (void)prev;
+    // DEV detection must happen before any data path, identity or window-class
+    // lookup so a DEV instance stays fully isolated from the installed app.
+    bool dev_mode = false;
+    char exe_path[MAX_PATH * 2] = {};
+    if (GetModuleFileNameA(nullptr, exe_path, (DWORD)std::size(exe_path)) > 0) {
+        std::string name(exe_path);
+        for (char& c : name)
+            if (c >= 'a' && c <= 'z')
+                c = (char)(c - 'a' + 'A');
+        if (name.find("-DEV.") != std::string::npos)
+            dev_mode = true;
+    }
+    if (cmdline && strstr(cmdline, "--dev") != nullptr)
+        dev_mode = true;
+    lighteq_set_dev_mode(dev_mode);
+
+    if (dev_mode && !lighteq_dev_isolation_ok()) {
+        // Fail-closed: a DEV instance whose isolated data dir/registry key
+        // cannot be resolved must abort here, never touch prod data.
+        MessageBoxW(nullptr,
+                    L"LightAPO DEV could not resolve its isolated data paths. "
+                    L"Aborting instead of touching the installed app's data.",
+                    L"LightAPO DEV", MB_ICONERROR | MB_OK);
+        return 1;
+    }
+
+    SetCurrentProcessExplicitAppUserModelID(lighteq_aumid());
+
     bool start_hidden = (cmdline && strstr(cmdline, "--minimized") != nullptr);
     g_silent = (cmdline && strstr(cmdline, "--silent") != nullptr);
     if (g_silent)
@@ -6989,7 +7310,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         return 0;
     load_settings();
     rtk_audio_init();
-    g_lightlink_ready = lightlink_init("apo") != 0;
+    if (!dev_mode)
+        g_lightlink_ready = lightlink_init("apo") != 0;
+    else
+        g_lightlink_ready = false;
     load_audio_driver_info();
     refresh_settings_cache();
     if (g_start_minimized)
@@ -7026,12 +7350,23 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         g_cfg = default_lighteq_config();
         g_cfg.enabled = enabled;
     }
+    // DEV safe output: force a silent/flat in-memory default. The isolated
+    // DEV config file may persist this - that is fine, prod never reads it.
+    if (dev_mode) {
+        g_cfg.enabled = false;
+        g_cfg.preamp_db = 0.0;
+        g_cfg.lowshelf_gain_db = 0.0;
+        for (auto& b : g_cfg.bands)
+            b.gain = 0.0;
+    }
     g_manual_preamp_db = g_cfg.preamp_db;
     mixer_init();
-    if (have_working && working_cfg.mixer.present)
-        mixer_apply_preset(working_cfg.mixer);
-    else if (have_profile && prof_cfg.mixer.present)
-        mixer_apply_preset(prof_cfg.mixer);
+    if (!dev_mode) {
+        if (have_working && working_cfg.mixer.present)
+            mixer_apply_preset(working_cfg.mixer);
+        else if (have_profile && prof_cfg.mixer.present)
+            mixer_apply_preset(prof_cfg.mixer);
+    }
     write_engine_config();
     log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
              g_profile.c_str(), g_cfg.enabled ? 1 : 0);
@@ -7064,7 +7399,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
     wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
     wc.hbrBackground = nullptr;
-    wc.lpszClassName = "LightAPOWindow";
+    const std::string main_class = lighteq_dev_class_a("LightAPOWindow");
+    wc.lpszClassName = main_class.c_str();
     if (!RegisterClassA(&wc))
         return 1;
 
@@ -7077,7 +7413,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         work.bottom = GetSystemMetrics(SM_CYSCREEN);
     }
 
-    HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "LightAPO v" LIGHTAPO_VERSION_ANSI, style,
+    const std::string win_title = lighteq_window_title_a();
+    HWND hwnd = CreateWindowExA(0, main_class.c_str(), win_title.c_str(), style,
                                 work.left, work.top, 100, 100, nullptr, nullptr, inst, nullptr);
     if (!hwnd)
         return 1;
