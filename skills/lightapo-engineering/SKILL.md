@@ -79,6 +79,7 @@ Recorder QA case (phase 2 / user-live only): pause freezes the timer and discard
 
 Method: the elevated-QA contract in workspace `windows_tools\AGENTS.md` (canonical; not restated). LightAPO deltas only:
 
+- Lean QA default per edit: one build/test pass and, for a UI change, inspect only the changed surface (at most 1-2 captures); rely on existing regression assertions; full matrices, pixel sweeps and coverage audits are pre-release only. Never weaken or delete a test to pass.
 - GUI/setup are owner-drawn (no UIA tree): drive phase-2 instances by `PostMessageW` (`WM_LBUTTONDOWN/UP`) with paint geometry; captures are evidence, never the assertion surface.
 - No same-session GUI sandbox: the single-instance mutex (`Local\LightAPO.SingleInstance`) forwards a second launch to the live instance, and APO endpoints are system state. Live GUI/installer QA is phase 2 (parent session) only.
 - Elevated installer/APO/COM surfaces only via phase-2 `release-local.ps1`; declare every UAC approval in the log; blocked steps are `BLOCKED`, never `PASS`. Cleanup asserts install dir, `%ProgramData%\LightAPO` per data policy and the HKLM entry; leftovers are `KNOWN-DEFECT`, separate from the verdict.
