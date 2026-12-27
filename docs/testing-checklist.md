@@ -1,6 +1,6 @@
 # Testing Checklist
 
-This checklist covers what can be verified without physical hardware and what requires real machines or testers.
+This checklist covers what can be verified without physical hardware and what requires real machines or testers. Run method (phases, elevated QA, `PrintWindow` captures, deterministic asserts): workspace `windows_tools\AGENTS.md` canonical contract — this file holds only the LightAPO cases. Commands: `AGENTS.md`.
 
 ## Automated (CI and local)
 
