@@ -42,6 +42,9 @@ Left-click the tray icon for the quick panel, double-click for the full window. 
 ## Screenshots
 
 <p align="center">
+  <img src="docs/screenshots/demo.gif" alt="LightAPO tone sliders, EQ and mixer" width="760">
+</p>
+<p align="center">
   <img src="docs/screenshots/main-window.png" alt="LightAPO main window" width="900">
   <img src="docs/screenshots/collage-main.png" alt="LightAPO main window and presets" width="900">
 </p>
