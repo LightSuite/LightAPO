@@ -28,7 +28,7 @@ Canonical pointers (optional; condensed rules govern standalone): `skills\lighta
 ## DEV sandbox (parent launches one, minimized, phase 2; subagents never launch it)
 
 - Detection: `-DEV.` exe name or `--dev`, resolved in WinMain before AUMID/mutex/data path; fail-closed abort if `lighteq_dev_isolation_ok()` fails. `config_format.*` helpers: data `%ProgramData%\LightAPO-DEV`, key `HKCU\Software\LightAPO-DEV`, mutex `Local\LightAPO-DEV.SingleInstance`, classes `*-DEV`, AUMID `LightSuite.LightAPO-DEV`, title/tray tip `(DEV)`. APO DLL builds `/DLIGHTAPO_APO_BUILD` (dev inert, no DEV literals; `test_engine` scans DLL).
-- Walls in DEV: no hotkey, LightLink, update check, elevation/MPO/startup writes, recorder start/app list, mixer session list/volume/mute/solo, Realtek COM writes; registry writes only `HKCU\Software\LightAPO-DEV`; silent flat config. Setup exe is prod-only. `build.bat` copies GUI to `build\LightAPO-DEV.exe` (warn if locked). Identity tests: `test_engine`; fake-state flows: `render_flows.inc`, `render_mixer.cpp`.
+- Walls in DEV: no hotkey, LightLink, update check, elevation/MPO/startup writes, recorder start/app list, mixer session list/volume/mute/solo, Realtek COM writes; registry writes only `HKCU\Software\LightAPO-DEV`; silent flat config. Setup exe is prod-only. `build.bat` copies GUI to `build\LightAPO-DEV.exe` (warn if locked).
 
 ## Versioning
 
