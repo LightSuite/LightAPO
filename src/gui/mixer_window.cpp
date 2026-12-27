@@ -157,7 +157,9 @@ static double g_manual_release = 0.0; // restored when Auto is turned off
 static MixerSessions& sessions()
 {
     if (!g_sessions) {
+#ifndef LIGHTAPO_TEST_RENDER
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
         g_sessions = new MixerSessions();
     }
     return *g_sessions;
@@ -168,17 +170,21 @@ static void save_limiter()
     g_win.limiter_dirty = g_win.host.set_limiter && !g_win.host.set_limiter(g_limiter);
 }
 
-static const wchar_t kRegKey[] = L"Software\\LightAPO";
 static const wchar_t kRegRelease[] = L"MixerLimiterReleaseMs";
 
 static double manual_release()
 {
     if (g_manual_release <= 0.0) {
+#ifdef LIGHTAPO_TEST_RENDER
+        // Tests render/flow harness: hermetic, no registry access.
+        g_manual_release = 50.0;
+#else
         DWORD ms = 0, size = sizeof(ms);
-        if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegRelease, RRF_RT_REG_DWORD, nullptr,
+        if (RegGetValueW(HKEY_CURRENT_USER, lighteq_reg_key(), kRegRelease, RRF_RT_REG_DWORD, nullptr,
                          &ms, &size) != ERROR_SUCCESS || ms == 0)
             ms = 50;
         g_manual_release = std::max(kReleaseKnobMin, std::min(kLimiterReleaseMax, (double)ms));
+#endif
     }
     return g_manual_release;
 }
@@ -187,8 +193,10 @@ static void toggle_auto_release()
 {
     if (g_limiter.release_ms > 0.0) {
         g_manual_release = g_limiter.release_ms;
+#ifndef LIGHTAPO_TEST_RENDER
         const DWORD ms = (DWORD)std::lround(g_manual_release);
-        RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, kRegRelease, REG_DWORD, &ms, sizeof(ms));
+        RegSetKeyValueW(HKEY_CURRENT_USER, lighteq_reg_key(), kRegRelease, REG_DWORD, &ms, sizeof(ms));
+#endif
         g_limiter.release_ms = 0.0;
     } else {
         g_limiter.release_ms = manual_release();
@@ -698,13 +706,23 @@ static void draw_mixer_profile_button(HDC dc)
     const int pr = mixer_profile_r();
     box(dc, (float)kProfileL, (float)kProfileT, (float)pr, (float)kProfileB, 4,
         hover ? t.control_hover : t.control, &t.control_border);
-    std::string label;
+    std::wstring label;
     if (const std::string* p = mixer_profile())
-        label = *p;
-    if (mixer_unsaved())
-        label += " *";
-    text(dc, wide_from_utf8(label), kProfileL + 10, kProfileT,
-         pr - kProfileL - 34, kProfileB - kProfileT, DT_LEFT, g_win.font, t.text);
+        label = wide_from_utf8(*p);
+    const int text_w = pr - kProfileL - 34;
+    if (mixer_unsaved()) {
+        const int suffix_w = 18;
+        int name_w = text_w - suffix_w;
+        if (name_w < 0)
+            name_w = 0;
+        text(dc, label, kProfileL + 10, kProfileT, name_w, kProfileB - kProfileT, DT_LEFT,
+             g_win.font, t.text);
+        text(dc, L" *", kProfileL + 10 + name_w, kProfileT, suffix_w, kProfileB - kProfileT,
+             DT_LEFT, g_win.font, t.text);
+    } else {
+        text(dc, label, kProfileL + 10, kProfileT, text_w, kProfileB - kProfileT, DT_LEFT,
+             g_win.font, t.text);
+    }
     text(dc, L"\uE70D", pr - 28, kProfileT, 20, kProfileB - kProfileT, DT_CENTER,
          g_win.icon_font, t.text2);
 }
@@ -795,7 +813,7 @@ static void paint_background(HDC dc, const RECT& client)
         draw_app_row(dc, slot, g_win.scroll + slot);
     if (count == 0)
         text(dc, L"No app is using the default output. Play something to see it here.",
-             kAppsX, kAppsY + 40, kAppsW, kAppsH - 52, DT_CENTER, g_win.font, t.text2);
+             kAppsX, kAppsY + 40, kAppsW, kAppsH - 52, DT_CENTER, g_win.small_font, t.text2);
     if (max_scroll() > 0) {
         const float x = (float)kScrollX, w = (float)kScrollW;
         const float top = (float)kScrollTop, h = (float)kScrollH;
@@ -1553,6 +1571,7 @@ void mixer_open(const MixerHost& host, const Theme& theme)
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
     static bool registered = false;
+    const std::wstring mixer_class = lighteq_dev_class_w(L"LightAPOMixer");
     if (!registered) {
         WNDCLASSW wc = {};
         wc.style = CS_DBLCLKS;
@@ -1560,7 +1579,7 @@ void mixer_open(const MixerHost& host, const Theme& theme)
         wc.hInstance = inst;
         wc.hIcon = host.icon_big;
         wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
-        wc.lpszClassName = L"LightAPOMixer";
+        wc.lpszClassName = mixer_class.c_str();
         if (!RegisterClassW(&wc))
             return;
         registered = true;
@@ -1588,12 +1607,12 @@ void mixer_open(const MixerHost& host, const Theme& theme)
     if (embedded) {
         RECT client;
         GetClientRect(host.owner, &client);
-        g_win.hwnd = CreateWindowExW(0, L"LightAPOMixer", L"LightAPO - Mixer",
+        g_win.hwnd = CreateWindowExW(0, mixer_class.c_str(), L"LightAPO - Mixer",
                                      WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, client.right,
                                      client.bottom, host.owner, nullptr, inst, nullptr);
     } else {
         // Not owned by the main window, so it stays available when that one is in the tray.
-        g_win.hwnd = CreateWindowExW(0, L"LightAPOMixer", L"LightAPO - Mixer", style,
+        g_win.hwnd = CreateWindowExW(0, mixer_class.c_str(), L"LightAPO - Mixer", style,
                                      x, y, w, h, nullptr, nullptr, inst, nullptr);
     }
     if (!g_win.hwnd)

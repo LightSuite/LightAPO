@@ -91,6 +91,19 @@ static std::mutex g_vis_mutex;
 static float g_bars[kBars] = {};
 static int g_bar_pos = 0;
 
+#ifdef LIGHTAPO_TEST_RENDER
+static bool g_test_fake_recording = false;
+static bool g_test_fake_paused = false;
+static double g_test_fake_elapsed = 0.0;
+
+void recorder_test_set_fake_state(bool recording, bool paused, double elapsed_seconds)
+{
+    g_test_fake_recording = recording;
+    g_test_fake_paused = recording && paused;
+    g_test_fake_elapsed = elapsed_seconds;
+}
+#endif
+
 static void set_error(const std::string& text)
 {
     std::lock_guard<std::mutex> lock(g_state_mutex);
@@ -1489,6 +1502,8 @@ static void record_thread(int source, bool stereo_eq, bool mp4)
 
 bool recorder_start(int source, bool auto_level, bool stereo_eq, bool mp4)
 {
+    if (lighteq_dev_mode())
+        return false;
     if (g_recording.load())
         return false;
     if (g_thread.joinable())
@@ -1539,6 +1554,14 @@ void recorder_set_manual_gains(float mic_db, float stereo_db)
 
 void recorder_stop()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording) {
+        g_test_fake_recording = false;
+        g_test_fake_paused = false;
+        g_test_fake_elapsed = 0.0;
+        return;
+    }
+#endif
     g_paused.store(false);
     if (!g_thread.joinable()) {
         g_recording.store(false);
@@ -1551,6 +1574,12 @@ void recorder_stop()
 
 void recorder_pause()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording) {
+        g_test_fake_paused = true;
+        return;
+    }
+#endif
     if (!g_recording.load() || g_paused.load())
         return;
     g_pause_started.store(GetTickCount64());
@@ -1559,6 +1588,12 @@ void recorder_pause()
 
 void recorder_resume()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording) {
+        g_test_fake_paused = false;
+        return;
+    }
+#endif
     if (!g_paused.load())
         return;
     ULONGLONG now = GetTickCount64();
@@ -1570,16 +1605,28 @@ void recorder_resume()
 
 bool recorder_is_recording()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording)
+        return true;
+#endif
     return g_recording.load();
 }
 
 bool recorder_is_paused()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording)
+        return g_test_fake_paused;
+#endif
     return g_paused.load() && g_recording.load();
 }
 
 double recorder_elapsed_seconds()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording)
+        return g_test_fake_elapsed;
+#endif
     if (!g_recording.load())
         return 0.0;
     ULONGLONG now = GetTickCount64();
@@ -1629,6 +1676,8 @@ std::string recorder_last_error()
 
 bool recorder_list_apps(std::vector<RecorderAppInfo>* out)
 {
+    if (lighteq_dev_mode())
+        return false;
     if (!out)
         return false;
     out->clear();

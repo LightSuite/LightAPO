@@ -14,6 +14,7 @@
 #include "recordings_window.h"
 #include "recordings_window_logic.h"
 #include "ui_text.h"
+#include "config_format.h"
 
 struct RecordingsWindowState {
     HWND hwnd = nullptr;
@@ -105,6 +106,14 @@ static void load_recordings_list()
 
 bool copy_file_to_clipboard(HWND owner, const std::wstring& path)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        // Flow harness: never touch the real clipboard.
+        (void)owner;
+        (void)path;
+        return true;
+    }
+#endif
     size_t bytes = sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t);
     HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
     if (!hMem)
@@ -149,6 +158,14 @@ bool copy_file_to_clipboard(HWND owner, const std::wstring& path)
 
 static void stop_recording_playback()
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        // Flow harness: fake playback only, no Media Foundation / waveOut.
+        g_rec_playing = false;
+        g_rec_playing_path.clear();
+        return;
+    }
+#endif
     if (g_rec_playing) {
         recording_player_stop();
         g_rec_playing = false;
@@ -158,6 +175,14 @@ static void stop_recording_playback()
 
 static bool start_recording_playback(const std::wstring& path)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        stop_recording_playback();
+        g_rec_playing = true;
+        g_rec_playing_path = path;
+        return true;
+    }
+#endif
     stop_recording_playback();
     if (!recording_player_start(path))
         return false;
@@ -271,10 +296,15 @@ static void paint_recordings_window(HDC dc)
             g_host.draw_plain_button(dc, copy_l, y + 8, copy_l + 56, y + 38, "Copy",
                                      g_recwin.hover_copy == idx, g_recwin.pressed_copy == idx,
                                      false);
-            g_host.draw_action_button(dc, play_l, y + 8, play_l + 76, y + 38,
-                                      playing ? "Stop" : "Play",
-                                      playing ? theme.red : theme.accent,
-                                      g_recwin.hover_play == idx, g_recwin.pressed_play == idx);
+            if (playing) {
+                g_host.draw_plain_button(dc, play_l, y + 8, play_l + 76, y + 38, "Stop",
+                                         g_recwin.hover_play == idx, g_recwin.pressed_play == idx,
+                                         false);
+            } else {
+                g_host.draw_action_button(dc, play_l, y + 8, play_l + 76, y + 38, "Play",
+                                          theme.accent, g_recwin.hover_play == idx,
+                                          g_recwin.pressed_play == idx);
+            }
             if (slot < visible - 1)
                 g_host.fill_round(dc, (float)(kRecWinRowX + 12),
                                   (float)(y + kRecWinRowPitch - 1),
@@ -303,8 +333,9 @@ static void paint_recordings_window(HDC dc)
         int last = g_recwin.scroll + vis_max;
         if (last > count)
             last = count;
-        snprintf(footer, sizeof(footer), "Showing %d-%d of %d recordings - scroll for more",
-                 first, last, count);
+        const char* more = last < count ? " - scroll for more" : "";
+        snprintf(footer, sizeof(footer), "Showing %d-%d of %d recordings%s", first, last,
+                 count, more);
     } else {
         snprintf(footer, sizeof(footer), "%d recording%s", count, count == 1 ? "" : "s");
     }
@@ -527,6 +558,12 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
 void open_recordings_window(HWND owner, const RecordingsHost& host)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_opened_window = "recordings";
+        return;
+    }
+#endif
     g_host = host;
     if (g_recwin.hwnd && IsWindow(g_recwin.hwnd)) {
         load_recordings_list();
@@ -544,6 +581,7 @@ void open_recordings_window(HWND owner, const RecordingsHost& host)
     load_recordings_list();
     HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
     static bool registered = false;
+    const std::string rec_class = lighteq_dev_class_a("LightAPORecordings");
     if (!registered) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof(wc));
@@ -552,7 +590,7 @@ void open_recordings_window(HWND owner, const RecordingsHost& host)
         wc.hIcon = g_host.icon_big ? g_host.icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
         wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
         wc.hbrBackground = nullptr;
-        wc.lpszClassName = "LightAPORecordings";
+        wc.lpszClassName = rec_class.c_str();
         if (!RegisterClassA(&wc))
             return;
         registered = true;
@@ -578,11 +616,11 @@ void open_recordings_window(HWND owner, const RecordingsHost& host)
     if (embedded) {
         RECT client;
         GetClientRect(owner, &client);
-        dlg = CreateWindowExA(0, "LightAPORecordings", "LightAPO - Recent recordings",
+        dlg = CreateWindowExA(0, rec_class.c_str(), "LightAPO - Recent recordings",
                               WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, client.right,
                               client.bottom, owner, nullptr, inst, nullptr);
     } else {
-        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPORecordings",
+        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, rec_class.c_str(),
                               "LightAPO - Recent recordings", style, x, y, w, h,
                               owner, nullptr, inst, nullptr);
     }

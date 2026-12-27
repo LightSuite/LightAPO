@@ -38,3 +38,7 @@ std::string recorder_last_file();
 std::string recorder_save_folder();
 std::wstring recorder_save_folder_wide();
 std::string recorder_last_error();
+#ifdef LIGHTAPO_TEST_RENDER
+// Tests-only windowless flow state (no audio thread, no endpoints).
+void recorder_test_set_fake_state(bool recording, bool paused, double elapsed_seconds);
+#endif

@@ -13,6 +13,8 @@ namespace Gdiplus { using std::min; using std::max; }
 
 #include "tray.h"
 
+#include "config_format.h"
+
 static NOTIFYICONDATAA g_nid;
 static bool g_tray_added = false;
 static HICON g_tray_base_icon = nullptr;
@@ -37,7 +39,8 @@ void update_tray_icon(HWND hwnd, bool eq_enabled, bool recording)
         return;
     g_tray_icon_state = state;
     g_nid.hIcon = tray_icon_for_state(state);
-    lstrcpynA(g_nid.szTip, tray_tip_for_state(state), sizeof(g_nid.szTip));
+    const std::string tip = lighteq_tray_tip_text(tray_tip_for_state(state));
+    lstrcpynA(g_nid.szTip, tip.c_str(), sizeof(g_nid.szTip));
     NOTIFYICONDATAA nid = g_nid;
     nid.uFlags = NIF_ICON | NIF_TIP;
     Shell_NotifyIconA(NIM_MODIFY, &nid);
@@ -251,7 +254,8 @@ void add_tray_icon(HWND hwnd, bool eq_enabled, bool recording)
     g_tray_icon_state = state;
     HICON icon = tray_icon_for_state(state);
     g_nid.hIcon = icon ? icon : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
-    lstrcpynA(g_nid.szTip, tray_tip_for_state(state), sizeof(g_nid.szTip));
+    const std::string tip = lighteq_tray_tip_text(tray_tip_for_state(state));
+    lstrcpynA(g_nid.szTip, tip.c_str(), sizeof(g_nid.szTip));
     if (Shell_NotifyIconA(NIM_ADD, &g_nid))
         g_tray_added = true;
 }

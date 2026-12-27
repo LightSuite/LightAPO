@@ -3,22 +3,27 @@
 
 #include <algorithm>
 
+#include "config_format.h"
+
 #pragma comment(lib, "version.lib")
 
 using Microsoft::WRL::ComPtr;
 
-static const wchar_t* kRegKey = L"Software\\LightAPO";
 static const wchar_t* kHeldValue = L"MixerSoloMuted";
 
 static SoloState::Keys load_held()
 {
     SoloState::Keys keys;
+#ifdef LIGHTAPO_TEST_RENDER
+    // Tests render harness: hermetic, no registry access (only theme/accent are read).
+    return keys;
+#endif
     DWORD bytes = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kHeldValue, RRF_RT_REG_MULTI_SZ,
+    if (RegGetValueW(HKEY_CURRENT_USER, lighteq_reg_key(), kHeldValue, RRF_RT_REG_MULTI_SZ,
                      nullptr, nullptr, &bytes) != ERROR_SUCCESS || bytes == 0)
         return keys;
     std::vector<wchar_t> data(bytes / sizeof(wchar_t) + 2, L'\0');
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kHeldValue, RRF_RT_REG_MULTI_SZ,
+    if (RegGetValueW(HKEY_CURRENT_USER, lighteq_reg_key(), kHeldValue, RRF_RT_REG_MULTI_SZ,
                      nullptr, data.data(), &bytes) != ERROR_SUCCESS)
         return keys;
     for (const wchar_t* p = data.data(); *p; p += wcslen(p) + 1)
@@ -28,8 +33,13 @@ static SoloState::Keys load_held()
 
 static bool save_held(const SoloState::Keys& keys)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    // Tests render harness: never write the registry.
+    (void)keys;
+    return true;
+#endif
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr,
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, lighteq_reg_key(), 0, nullptr, 0, KEY_SET_VALUE, nullptr,
                         &key, nullptr) != ERROR_SUCCESS)
         return false;
     std::wstring data;
@@ -163,6 +173,12 @@ SoloState::Keys MixerSessions::present() const
 
 void MixerSessions::refresh()
 {
+    if (lighteq_dev_mode()) {
+        // DEV wall: never enumerate or touch live audio sessions / endpoints.
+        sessions_.clear();
+        tracks_.clear();
+        return;
+    }
     if (!open_device()) {
         sessions_.clear();
         tracks_.clear();
@@ -322,7 +338,7 @@ void MixerSessions::rebuild_tracks()
 
 void MixerSessions::set_volume(size_t index, float volume)
 {
-    if (index >= tracks_.size())
+    if (lighteq_dev_mode() || index >= tracks_.size())
         return;
     volume = std::max(0.0f, std::min(1.0f, volume));
     for (const Session& s : sessions_)
@@ -333,7 +349,7 @@ void MixerSessions::set_volume(size_t index, float volume)
 
 void MixerSessions::set_pan(size_t index, float pan)
 {
-    if (index >= tracks_.size() || !tracks_[index].can_pan)
+    if (lighteq_dev_mode() || index >= tracks_.size() || !tracks_[index].can_pan)
         return;
     float l = 1.0f, r = 1.0f;
     pan_to_gains(pan, &l, &r);
@@ -350,7 +366,7 @@ void MixerSessions::set_pan(size_t index, float pan)
 
 void MixerSessions::toggle_mute(size_t index)
 {
-    if (index >= tracks_.size())
+    if (lighteq_dev_mode() || index >= tracks_.size())
         return;
     const std::wstring key = tracks_[index].key;
     state_.set_user_mute(key, !state_.user_muted(key));
@@ -359,7 +375,7 @@ void MixerSessions::toggle_mute(size_t index)
 
 void MixerSessions::click_solo(size_t index, bool additive)
 {
-    if (index >= tracks_.size())
+    if (lighteq_dev_mode() || index >= tracks_.size())
         return;
     state_.click(tracks_[index].key, additive);
     apply_mutes();
@@ -367,7 +383,7 @@ void MixerSessions::click_solo(size_t index, bool additive)
 
 void MixerSessions::clear_solo()
 {
-    if (!state_.any_solo())
+    if (lighteq_dev_mode() || !state_.any_solo())
         return;
     state_.clear();
     apply_mutes();
@@ -375,11 +391,28 @@ void MixerSessions::clear_solo()
 
 bool MixerSessions::master_volume(float* volume) const
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (test_master_fake_) {
+        if (volume)
+            *volume = test_master_volume_;
+        return true;
+    }
+#endif
+    if (lighteq_dev_mode())
+        return false;
     return endpoint_ && SUCCEEDED(endpoint_->GetMasterVolumeLevelScalar(volume));
 }
 
 void MixerSessions::set_master_volume(float volume)
 {
+#ifdef LIGHTAPO_TEST_RENDER
+    if (test_master_fake_) {
+        test_master_volume_ = std::max(0.0f, std::min(1.0f, volume));
+        return;
+    }
+#endif
+    if (lighteq_dev_mode())
+        return;
     if (endpoint_)
         endpoint_->SetMasterVolumeLevelScalar(std::max(0.0f, std::min(1.0f, volume)), nullptr);
 }

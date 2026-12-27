@@ -1164,6 +1164,152 @@ static void run_row_hit_checks()
     check(row_index_at(608, 160, 56, 8) == -1, "a point below a list is outside", 0);
 }
 
+static bool bytes_contain(const std::vector<unsigned char>& data, const void* needle, size_t n)
+{
+    if (n == 0 || data.size() < n)
+        return false;
+    const unsigned char* p = static_cast<const unsigned char*>(needle);
+    for (size_t i = 0; i + n <= data.size(); ++i) {
+        if (memcmp(data.data() + i, p, n) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void run_dev_identity_checks()
+{
+    wchar_t program_data[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"ProgramData", program_data, MAX_PATH);
+    std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(program_data, n) : L"ProgramData";
+    const std::wstring prod_new = base + L"\\LightAPO";
+    const std::wstring prod_legacy = base + L"\\LightEQ";
+    const std::wstring dev_dir = base + L"\\LightAPO-DEV";
+
+    // Production identity (no DEV flag/name): identical to before.
+    lighteq_set_dev_mode(false);
+    check(!lighteq_dev_mode(), "identity: production mode is the default", 0);
+    const std::wstring prod_data = lighteq_data_dir();
+    const bool prod_data_ok =
+        prod_data == prod_new ||
+        (prod_data == prod_legacy &&
+         GetFileAttributesW(prod_new.c_str()) == INVALID_FILE_ATTRIBUTES &&
+         GetFileAttributesW(prod_legacy.c_str()) != INVALID_FILE_ATTRIBUTES);
+    check(prod_data_ok, "identity: production data dir resolves to LightAPO/Legacy LightEQ", 0);
+    check(wcscmp(lighteq_reg_key(), L"Software\\LightAPO") == 0,
+          "identity: production registry key", 0);
+    check(std::wstring(lighteq_profiles_dir()) == prod_data + L"\\profiles" &&
+          std::wstring(lighteq_history_dir()) == prod_data + L"\\history" &&
+          std::wstring(lighteq_config_path()) == prod_data + L"\\config.txt" &&
+          std::wstring(lighteq_working_path()) == prod_data + L"\\working.txt" &&
+          std::wstring(lighteq_meter_path()) == prod_data + L"\\meter.bin" &&
+          std::wstring(lighteq_flat_path()) == prod_data + L"\\flat.bin" &&
+          std::wstring(lighteq_active_profile_path()) == prod_data + L"\\active_profile.txt",
+          "identity: production file paths", 0);
+    check(wcscmp(lighteq_mutex_name(), L"Local\\LightAPO.SingleInstance") == 0,
+          "identity: production mutex name", 0);
+    check(wcscmp(lighteq_aumid(), L"LightSuite.LightAPO") == 0,
+          "identity: production AppUserModelID", 0);
+    check(lighteq_window_title_a() == "LightAPO v" LIGHTAPO_VERSION_ANSI,
+          "identity: production window title", 0);
+    check(lighteq_dev_class_a("LightAPOWindow") == "LightAPOWindow" &&
+          lighteq_dev_class_a("LightAPOPrompt") == "LightAPOPrompt" &&
+          lighteq_dev_class_a("LightAPOPresets") == "LightAPOPresets" &&
+          lighteq_dev_class_a("LightAPORecordings") == "LightAPORecordings" &&
+          lighteq_dev_class_a("LightAPORecorderSetup") == "LightAPORecorderSetup" &&
+          lighteq_dev_class_a("LightAPOTrayFlyout") == "LightAPOTrayFlyout" &&
+          lighteq_dev_class_w(L"LightAPOMixer") == L"LightAPOMixer",
+          "identity: production window classes", 0);
+    check(lighteq_tray_tip_text(tray_tip_for_state(0)) == "LightAPO" &&
+          lighteq_tray_tip_text(tray_tip_for_state(1)) == "LightAPO - EQ off" &&
+          lighteq_tray_tip_text(tray_tip_for_state(2)) == "LightAPO - Recording" &&
+          lighteq_tray_tip_text(tray_tip_for_state(3)) == "LightAPO - Recording (EQ off)",
+          "identity: production tray tips", 0);
+    check(lighteq_dev_isolation_ok(), "identity: production path check passes", 0);
+
+    // DEV: every name/path/key isolated.
+    lighteq_set_dev_mode(true);
+    check(lighteq_dev_mode(), "dev: mode set", 0);
+    check(std::wstring(lighteq_data_dir()) == dev_dir,
+          "dev: data dir is ProgramData\\LightAPO-DEV", 0);
+    check(std::wstring(lighteq_profiles_dir()) == dev_dir + L"\\profiles" &&
+          std::wstring(lighteq_history_dir()) == dev_dir + L"\\history" &&
+          std::wstring(lighteq_config_path()) == dev_dir + L"\\config.txt" &&
+          std::wstring(lighteq_working_path()) == dev_dir + L"\\working.txt" &&
+          std::wstring(lighteq_meter_path()) == dev_dir + L"\\meter.bin" &&
+          std::wstring(lighteq_flat_path()) == dev_dir + L"\\flat.bin" &&
+          std::wstring(lighteq_active_profile_path()) == dev_dir + L"\\active_profile.txt",
+          "dev: all data files live under LightAPO-DEV", 0);
+    check(lighteq_flat_path_for_endpoint(L"{19FA7E5E-575C-4D03-B8B2-5AB94650F157}") ==
+              dev_dir + L"\\flat-19FA7E5E-575C-4D03-B8B2-5AB94650F157.bin",
+          "dev: endpoint flat path is isolated", 0);
+    check(wcscmp(lighteq_reg_key(), L"Software\\LightAPO-DEV") == 0,
+          "dev: registry key is Software\\LightAPO-DEV", 0);
+    check(wcscmp(lighteq_mutex_name(), L"Local\\LightAPO-DEV.SingleInstance") == 0,
+          "dev: mutex name is isolated", 0);
+    check(wcscmp(lighteq_aumid(), L"LightSuite.LightAPO-DEV") == 0,
+          "dev: AppUserModelID is isolated", 0);
+    check(lighteq_window_title_a() == "LightAPO v" LIGHTAPO_VERSION_ANSI " (DEV)",
+          "dev: window title has (DEV)", 0);
+    check(lighteq_dev_class_a("LightAPOWindow") == "LightAPOWindow-DEV" &&
+          lighteq_dev_class_a("LightAPOPrompt") == "LightAPOPrompt-DEV" &&
+          lighteq_dev_class_a("LightAPOPresets") == "LightAPOPresets-DEV" &&
+          lighteq_dev_class_a("LightAPORecordings") == "LightAPORecordings-DEV" &&
+          lighteq_dev_class_a("LightAPORecorderSetup") == "LightAPORecorderSetup-DEV" &&
+          lighteq_dev_class_a("LightAPOTrayFlyout") == "LightAPOTrayFlyout-DEV" &&
+          lighteq_dev_class_w(L"LightAPOMixer") == L"LightAPOMixer-DEV",
+          "dev: every window class gets the -DEV suffix", 0);
+    check(lighteq_tray_tip_text(tray_tip_for_state(0)) == "LightAPO (DEV)" &&
+          lighteq_tray_tip_text(tray_tip_for_state(1)) == "LightAPO - EQ off (DEV)" &&
+          lighteq_tray_tip_text(tray_tip_for_state(2)) == "LightAPO - Recording (DEV)" &&
+          lighteq_tray_tip_text(tray_tip_for_state(3)) ==
+              "LightAPO - Recording (EQ off) (DEV)",
+          "dev: tray tip has (DEV)", 0);
+    check(lighteq_dev_isolation_ok(), "dev: isolation check passes", 0);
+
+    // Switching back must not keep stale cached dev paths.
+    lighteq_set_dev_mode(false);
+    check(!lighteq_dev_mode() && std::wstring(lighteq_data_dir()) == prod_data &&
+              wcscmp(lighteq_reg_key(), L"Software\\LightAPO") == 0,
+          "identity: switching back restores production paths", 0);
+
+    // APO DLL: built with LIGHTAPO_APO_BUILD, so no DEV literal or setter path
+    // is compiled in; audiodg always resolves production paths. Independent
+    // assertion: scan the built DLL bytes for DEV identifiers.
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dll = exe;
+    size_t slash = dll.find_last_of(L"\\/");
+    if (slash != std::wstring::npos)
+        dll = dll.substr(0, slash + 1) + L"LightAPO.dll";
+    std::vector<unsigned char> bytes;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, dll.c_str(), L"rb") == 0 && f) {
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (size > 0) {
+            bytes.resize((size_t)size);
+            if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size())
+                bytes.clear();
+        }
+        fclose(f);
+    }
+    check(!bytes.empty(), "apo dll: built LightAPO.dll found next to test exe", 0);
+    const char* ascii_dev[] = { "LightAPO-DEV", "Software\\LightAPO-DEV",
+                                "LightAPO-DEV.SingleInstance", "LightSuite.LightAPO-DEV" };
+    bool apo_clean = !bytes.empty();
+    for (const char* s : ascii_dev) {
+        if (bytes_contain(bytes, s, strlen(s)))
+            apo_clean = false;
+        std::wstring ws;
+        for (const char* p = s; *p; ++p)
+            ws.push_back((wchar_t)(unsigned char)*p);
+        if (bytes_contain(bytes, ws.data(), ws.size() * sizeof(wchar_t)))
+            apo_clean = false;
+    }
+    check(apo_clean, "apo dll: contains no DEV paths/identity (always production)", 0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1177,6 +1323,7 @@ int main(int argc, char** argv)
     run_recordings_checks();
     run_flat_fallback_checks();
     run_row_hit_checks();
+    run_dev_identity_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

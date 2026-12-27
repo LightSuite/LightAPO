@@ -11,6 +11,9 @@ Canonical for all UI/style rules; wins on any UI conflict. Delivery by change ty
 
 - Capture real windows with `PrintWindow` and inspect every affected window (main, More, Microphone, Connectors, Presets/ inline history, Mixer, Recordings, Recorder setup, tray panel, prompts) for spacing, alignment, fonts, icons, colors and text hierarchy. Wait for repaint after each navigation; never claim visual verification without a capture.
 - Synthetic clicks/captures only on an instance launched by you in phase 2 or a sandbox — never on the user's live instance (single-instance mutex forwards there; there is no same-session GUI sandbox).
+- Windowless render (phase 1, no live instance): `build\test_render.exe --render build\qa\renders` (tests only, gitignored) paints the real window code with fake state and writes PNGs at light/dark × 96/144 DPI; it fails if an image is blank or text does not rasterize. Every visual change must be reviewed this way (open every PNG) before calling it done, in addition to the phase-2 capture above. Covered screens are listed in `src\tests\render_windows.cpp` (`kCases`); the render does not cover window placement, interactions or real corner clipping.
+- Windowless flow harness (phase 1, fake state, no window/registry/files/audio/COM): `build\test_render.exe --flows build\qa\flows [flow]` drives the real hit-tests, window-proc handlers, prompt state machine and logic, asserts PASS/FAIL per step and writes one PNG per step (17 flows, 101 steps/PNG at light-96 in `build\qa\flows\`, gitignored; text-guarded). Open the PNGs of every changed screen/flow. Not covered: native popup menus, modal windows, real audio/COM endpoints, live window placement/chrome. Flow sources: `src\tests\render_flows.inc`, `render_mixer.cpp`, helper `render_ux.h`.
+- PNG renders are lossless-compressed; pixel assertions are against decoded pixels.
 - Before finishing: grid alignment, gutters, typography hierarchy, icon rendering, hover states, no clipped/overlapping controls.
 
 ## Typography — hierarchy (sizes: Measures table, the only numeric home)
@@ -85,3 +88,8 @@ Selected segmented-switch segments use accent + on_accent (`Preset contents`, re
 | Setup window | 560×396 logical |
 | Recorder setup window | 560×436; card x16 y78; 50 px rows pitch, x28..win-28 (label x44 +7 body, desc +27 small secondary, separators x44..win-40), switches at win-80; width-stretched when embedded |
 | Popup menus | anchored under trigger with 8 px gap, flip above if needed, clamp to monitor work area |
+
+
+## Coverage inventory
+
+Every window/page/dialog/button/menu/shortcut listed from code with its status (probado / falla / no cubrible / pendiente) and code/harness reference: `docs\qa-coverage.md`. Keep it updated when a control or harness item is added; it is a reference map, not a per-iteration ritual.

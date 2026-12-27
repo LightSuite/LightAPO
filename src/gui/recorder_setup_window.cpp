@@ -9,6 +9,7 @@
 #include "audio_recorder.h"
 #include "recorder_setup_window.h"
 #include "ui_text.h"
+#include "config_format.h"
 
 static const int kWinW = 560;
 static const int kWinH = 436;
@@ -75,7 +76,7 @@ static int win_h() { return g_setup.embedded ? 824 : kWinH; }
 static int row_right() { return win_w() - 28; }
 static int switch_x() { return win_w() - 80; }
 static int app_l() { return win_w() - 280; }
-static int out_l() { return win_w() - 196; }
+static int out_l() { return win_w() - 182; }
 static int close_l() { return g_setup.embedded ? 848 : 464; }
 static int close_r() { return g_setup.embedded ? 928 : 528; }
 static int rows_start() { return g_setup.embedded ? 174 : 194; }
@@ -175,9 +176,8 @@ static void draw_segmented(HDC dc, int l, int top, int r, int bottom, int count,
         const bool is_sel = selected == i;
         const bool hot = !disabled && (hover == i || pressed == i);
         if (is_sel) {
-            COLORREF fill = (pressed == i) ? shade_color(theme.accent, 0.82f) : theme.accent;
-            if (disabled)
-                fill = theme.text2;
+            COLORREF fill = (!disabled && pressed == i) ? shade_color(theme.accent, 0.82f)
+                                                        : theme.accent;
             g_host.fill_round(dc, (float)sl, (float)(top + 2), (float)sr, (float)(bottom - 2), 3,
                               fill, &fill);
         } else if (hot) {
@@ -185,8 +185,6 @@ static void draw_segmented(HDC dc, int l, int top, int r, int bottom, int count,
                               theme.control_hover, nullptr);
         }
         COLORREF color = is_sel ? theme.on_accent : (disabled ? theme.text2 : theme.text);
-        if (disabled && is_sel)
-            color = RGB(255, 255, 255);
         text(dc, labels[i], sl, top + 2, sr - sl, bottom - top - 4,
              DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host.button_font, color);
     }
@@ -658,6 +656,7 @@ void open_recorder_setup_window(HWND owner, const RecorderSetupHost& host)
     }
     HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
     static bool registered = false;
+    const std::string setup_class = lighteq_dev_class_a("LightAPORecorderSetup");
     if (!registered) {
         WNDCLASSA wc;
         std::memset(&wc, 0, sizeof(wc));
@@ -666,7 +665,7 @@ void open_recorder_setup_window(HWND owner, const RecorderSetupHost& host)
         wc.hIcon = g_host.icon_big ? g_host.icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
         wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
         wc.hbrBackground = nullptr;
-        wc.lpszClassName = "LightAPORecorderSetup";
+        wc.lpszClassName = setup_class.c_str();
         if (!RegisterClassA(&wc))
             return;
         registered = true;
@@ -675,7 +674,7 @@ void open_recorder_setup_window(HWND owner, const RecorderSetupHost& host)
     if (embedded) {
         RECT client;
         GetClientRect(owner, &client);
-        dlg = CreateWindowExA(0, "LightAPORecorderSetup", "LightAPO - Recorder setup",
+        dlg = CreateWindowExA(0, setup_class.c_str(), "LightAPO - Recorder setup",
                               WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, client.right,
                               client.bottom, owner, nullptr, inst, nullptr);
     } else {
@@ -695,7 +694,7 @@ void open_recorder_setup_window(HWND owner, const RecorderSetupHost& host)
             x = work.left + (work.right - work.left - w) / 2;
             y = work.top + (work.bottom - work.top - h) / 2;
         }
-        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPORecorderSetup",
+        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, setup_class.c_str(),
                               "LightAPO - Recorder setup", style, x, y, w, h, owner, nullptr,
                               inst, nullptr);
     }
