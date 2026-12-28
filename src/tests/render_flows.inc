@@ -1335,7 +1335,6 @@ static void flow_recordings(const std::wstring& out, FlowSummary& sum)
                  const int row = 1;
                  const int ry = kRecWinListY + row * kRecWinRowPitch;
                  flow_recordings_click(368 + 28, ry + 23);
-                 UX_EXPECT(rep, g_recwin.copied == row, "copy marks row");
                  UX_EXPECT(rep, g_recwin.status.find("Copied: rec-02.mp3") == 0,
                            "copy status");
              },
@@ -1470,8 +1469,8 @@ static void flow_recordings(const std::wstring& out, FlowSummary& sum)
                            "confirm removes the recording from the list");
                  UX_EXPECT(rep, g_recwin.status == "Deleted: rec-02.mp3",
                            "delete status stays in place");
-                 UX_EXPECT(rep, g_recwin.selected == -1 && g_recwin.copied == -1,
-                           "list selection and copied marks reset after delete");
+                 UX_EXPECT(rep, g_recwin.selected == -1,
+                           "list selection resets after delete");
              },
              paint, w, h, g_theme.bg, probes_recordings());
     flow_done(rep, sum);

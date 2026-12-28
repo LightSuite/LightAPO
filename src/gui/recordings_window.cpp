@@ -32,7 +32,6 @@ struct RecordingsWindowState {
     int pressed_play = -1;
     int hover_copy = -1;
     int pressed_copy = -1;
-    int copied = -1;
     int scroll = 0;
     bool scroll_dragging = false;
     bool close_hover = false;
@@ -85,7 +84,6 @@ static void load_recordings_list()
     g_recwin.pressed_play = -1;
     g_recwin.hover_copy = -1;
     g_recwin.pressed_copy = -1;
-    g_recwin.copied = -1;
     g_recwin.scroll = 0;
     g_recwin.renaming = false;
     g_recwin.rename_row = -1;
@@ -372,10 +370,6 @@ static bool recwin_apply_rename(int row, const std::wstring& new_filename, bool 
             g_recwin.items.erase(g_recwin.items.begin() + i);
             if (i < row)
                 --row;
-            if (g_recwin.copied == i)
-                g_recwin.copied = -1;
-            else if (g_recwin.copied > i)
-                --g_recwin.copied;
             if (g_recwin.selected == i)
                 g_recwin.selected = -1;
             else if (g_recwin.selected > i)
@@ -451,10 +445,6 @@ static void recwin_apply_delete()
         return;
     }
     g_recwin.items.erase(g_recwin.items.begin() + row);
-    if (g_recwin.copied == row)
-        g_recwin.copied = -1;
-    else if (g_recwin.copied > row)
-        --g_recwin.copied;
     if (g_recwin.selected == row)
         g_recwin.selected = -1;
     else if (g_recwin.selected > row)
@@ -515,12 +505,6 @@ static void paint_recordings_window(HDC dc)
                            recwin_px((float)(y + 7)), file_icon, recwin_px(32.0f),
                            recwin_px(32.0f), 0, nullptr, DI_NORMAL);
             bool playing = g_rec_playing && g_rec_playing_path == e.path;
-            if (g_recwin.copied == idx)
-                g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 3),
-                                  (float)(y + kRecWinRowH), 1.5f, theme.accent, nullptr);
-            else if (playing)
-                g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 3),
-                                  (float)(y + kRecWinRowH), 1.5f, theme.green, nullptr);
             const bool renaming_row = g_recwin.renaming && g_recwin.rename_row == idx;
             const bool delete_confirm =
                 g_recwin.inline_action == REC_INLINE_DELETE && g_recwin.inline_row == idx;
@@ -831,7 +815,6 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if (copy_idx >= 0 && copy_idx < count) {
                 const RecordingEntry& e = g_recwin.items[(size_t)copy_idx];
                 if (copy_file_to_clipboard(hwnd, e.path)) {
-                    g_recwin.copied = copy_idx;
                     g_recwin.status = "Copied: " + e.name +
                                       "  -  press Ctrl+V to paste";
                 } else {
