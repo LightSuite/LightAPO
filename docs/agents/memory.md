@@ -3,7 +3,7 @@
 Floating memory: newest entries first. Format: `date | user intent | summary of work done | commit`.
 Keep at most 30 entries; archive older entries under `docs/agents/history/`.
 
-- 2026-12-28 | Public v1.4.4 release | Full build/tests/package + commit, push main, annotated tag v1.4.4, GitHub release assets | pending
+- 2026-12-28 | Public v1.4.4 release | Full build/tests/package green; commit 77dc664 + docs entry, annotated tag v1.4.4, GitHub release assets | 77dc664
 - 2026-12-28 | Center Updates buttons + one-row readiness buttons + UAC-free Repair task | `kUpdateBtn/kDiagBtn` centered (749..789); `kMicNav/kConnNav/kRepairBtn` on one row (588..916, y116..152) with text width 532; `LightAPO-Repair` task (`Uninstall.exe --quiet --relaunch`, highest, user-run ACL) created by install/uninstall cleanup; GUI validates task action then Run; fallback runas only if missing; tested unelevated `schtasks /run` -> Last Result 0 + app relaunched PID 17128; installed hash == build `3411103...099` | pending
 - 2026-12-28 | UAC task, in-app updater, readiness/repair, clean install + v1.4.4 | Added setup-created MPO tasks + GUI asInvoker/PerMonitorV2 manifest, quiet setup self-elevation/self-delete/relaunch, Settings readiness + Repair, download->SHA-256->install updater, all-users shortcuts/legacy cleanup/InstallLocation, static runtime guard; engine/com/installer/render(50)/flows(18) green | pending
 - 2026-12-28 | Remove Recordings row marker line on click | Dropped copied/playing left accent bar and copied state; updated flow checks; build/tests/render/flows green; release-local packaged but UAC cancelled | pending
