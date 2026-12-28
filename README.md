@@ -9,6 +9,9 @@
   <a href="#building"><img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++17"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LightSuite/LightAPO?style=for-the-badge&color=blue" alt="MIT License"></a>
 </p>
+<p align="center">
+  <img src="docs/screenshots/demo.gif" alt="LightAPO tone sliders, EQ and mixer" width="640">
+</p>
 
 ## What it is
 
@@ -21,6 +24,17 @@ Equalizer APO + Peace + a vendor console + a separate recorder is four tools for
 ## Inspiration
 
 Equalizer APO + Peace, rebuilt as one self-contained app.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/main-window.png" alt="LightAPO main window" width="900">
+  <img src="docs/screenshots/collage-main.png" alt="LightAPO main window and presets" width="900">
+</p>
+<p align="center">
+  <img src="docs/screenshots/collage-pages.png" alt="LightAPO settings, microphone and connectors" width="950">
+  <img src="docs/screenshots/quick-panel.png" alt="LightAPO tray quick panel" width="300">
+</p>
 
 ## Features
 
@@ -38,20 +52,6 @@ Run `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/LightAPO/
 ## Usage
 
 Left-click the tray icon for the quick panel, double-click for the full window. Save/Discard icons appear only while something differs from the saved preset. New endpoints (USB/Bluetooth/HDMI) added after install need a Setup re-run with **All playback devices** to attach the APO.
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/demo.gif" alt="LightAPO tone sliders, EQ and mixer" width="760">
-</p>
-<p align="center">
-  <img src="docs/screenshots/main-window.png" alt="LightAPO main window" width="900">
-  <img src="docs/screenshots/collage-main.png" alt="LightAPO main window and presets" width="900">
-</p>
-<p align="center">
-  <img src="docs/screenshots/collage-pages.png" alt="LightAPO settings, microphone and connectors" width="950">
-  <img src="docs/screenshots/quick-panel.png" alt="LightAPO tray quick panel" width="300">
-</p>
 
 ## Compatibility
 
