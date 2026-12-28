@@ -188,6 +188,26 @@ static void flow_reset_all(bool dev = true)
     g_update_checking = g_update_checked = g_update_error = false;
     g_update_latest.clear();
     g_update_url.clear();
+    g_update_setup_url.clear();
+    g_update_sha_url.clear();
+    g_update_stage = UPDATE_STAGE_IDLE;
+    g_update_percent = -1;
+    g_update_install_error.clear();
+    g_update_pending_install = false;
+    g_repair_btn_hover = g_repair_btn_pressed = false;
+    g_fake_readiness_enabled = true;
+    g_fake_readiness = ReadinessState{};
+    g_fake_readiness.installed = true;
+    g_fake_readiness.installed_version = LIGHTAPO_VERSION_ANSI;
+    g_fake_readiness.apo_registered = true;
+    g_fake_readiness.apo_dll_exists = true;
+    g_fake_readiness.audio_service_exists = true;
+    g_fake_readiness.audio_service_running = true;
+    g_fake_readiness.active_render_devices = 1;
+    g_fake_readiness.active_render_devices_with_apo = 1;
+    g_test_repair_launches = 0;
+    g_test_update_check_count = 0;
+    g_test_update_install_count = 0;
     g_preset_scope = kPresetScopeMixer;
     g_config_stamp_valid = false;
     g_config_mtime = 0;
@@ -288,7 +308,9 @@ static std::vector<RenderLabelProbe> probes_settings()
         v.push_back({ label, l, t, r, b });
     };
     add(L"title", 32, 8, 200, 42);
-    add(L"audio driver", 44, 86, 200, 102);
+    add(L"system readiness", 44, 86, 200, 102);
+    add(L"readiness status", 44, 106, 400, 124);
+    add(L"readiness detail", 44, 132, 400, 146);
     add(L"updates card", 44, 732, 250, 748);
     add(L"update status", 44, 750, 400, 772);
     add(L"copy report", 770, 770, 902, 792);
@@ -749,6 +771,92 @@ static void flow_main_nav(const std::wstring& out, FlowSummary& sum)
                  UX_EXPECT(rep, g_view == 0, "Escape from settings returns to main");
              },
              paint, w, h, g_theme.bg, probes_main());
+    flow_done(rep, sum);
+}
+
+static void flow_settings_readiness(const std::wstring& out, FlowSummary& sum)
+{
+    flow_reset_all();
+    ux::Report rep(L"settings_readiness", L"light-96", out);
+    const int w = px((float)kClientW), h = px((float)kClientH);
+    auto paint = [&](HDC dc) { paint_all(dc); };
+    HWND fh = flow_hwnd();
+
+    rep.step(L"Settings shows readiness and DEV walls block repair/update",
+             [&] {
+                 flow_main_click((kSettingsL + kSettingsR) / 2, (kSettingsT + kSettingsB) / 2);
+                 UX_EXPECT(rep, g_view == 1, "Settings opens");
+                 UX_EXPECT(rep, readiness_all_ok(readiness_snapshot()),
+                           "fake readiness reports all checks passed");
+                 flow_main_click((kRepairBtnL + kRepairBtnR) / 2,
+                                 (kRepairBtnT + kRepairBtnB) / 2);
+                 UX_EXPECT(rep, g_test_repair_launches == 0, "DEV blocks repair launch");
+                 flow_main_click((kUpdateBtnL + kUpdateBtnR) / 2,
+                                 (kUpdateBtnT + kUpdateBtnB) / 2);
+                 UX_EXPECT(rep, g_test_update_check_count == 0,
+                           "DEV blocks update network check");
+             },
+             paint, w, h, g_theme.bg, probes_settings());
+
+    rep.step(L"Repair button launches fake repair when readiness needs attention",
+             [&] {
+                 lighteq_set_dev_mode(false);
+                 g_fake_readiness.apo_registered = false;
+                 g_fake_readiness.active_render_devices_with_apo = 0;
+                 flow_main_click((kRepairBtnL + kRepairBtnR) / 2,
+                                 (kRepairBtnT + kRepairBtnB) / 2);
+                 UX_EXPECT(rep, g_test_repair_launches == 1, "Repair launched");
+                 UX_EXPECT(rep, readiness_summary_line(readiness_snapshot()).rfind(
+                                     "Needs repair:", 0) == 0,
+                           "readiness reports the missing APO");
+             },
+             paint, w, h, g_theme.bg, probes_settings());
+
+    rep.step(L"Update button checks, downloads and reports progress without network",
+             [&] {
+                 g_fake_readiness = ReadinessState{};
+                 g_fake_readiness.installed = true;
+                 g_fake_readiness.installed_version = LIGHTAPO_VERSION_ANSI;
+                 g_fake_readiness.apo_registered = true;
+                 g_fake_readiness.apo_dll_exists = true;
+                 g_fake_readiness.audio_service_exists = true;
+                 g_fake_readiness.audio_service_running = true;
+                 g_fake_readiness.active_render_devices = 1;
+                 g_fake_readiness.active_render_devices_with_apo = 1;
+                 g_update_latest.clear();
+                 g_update_url.clear();
+                 g_update_setup_url.clear();
+                 g_update_sha_url.clear();
+                 g_update_checked = false;
+                 flow_main_click((kUpdateBtnL + kUpdateBtnR) / 2,
+                                 (kUpdateBtnT + kUpdateBtnB) / 2);
+                 UX_EXPECT(rep, g_test_update_check_count == 1 &&
+                                    g_update_checked, "Check now runs fake check");
+                 g_update_latest = "9.9.9";
+                 g_update_setup_url =
+                     "https://github.com/LightSuite/LightAPO/releases/download/v9.9.9/LightAPO-Setup.exe";
+                 g_update_sha_url =
+                     "https://github.com/LightSuite/LightAPO/releases/download/v9.9.9/LightAPO-Setup.exe.sha256";
+                 flow_main_click((kUpdateBtnL + kUpdateBtnR) / 2,
+                                 (kUpdateBtnT + kUpdateBtnB) / 2);
+                 UX_EXPECT(rep, g_test_update_install_count == 1 &&
+                                    g_update_stage == UPDATE_STAGE_INSTALLING,
+                           "Download & Install starts fake install");
+                 wnd_proc(fh, WM_UPDATE_PROGRESS, UPDATE_STAGE_DOWNLOADING, 42);
+                 UX_EXPECT(rep, g_update_stage == UPDATE_STAGE_DOWNLOADING &&
+                                    g_update_percent == 42,
+                           "download progress updates state");
+                 auto* bad = new UpdateInstallResult();
+                 bad->ok = false;
+                 bad->canceled = false;
+                 bad->message = "Update download failed verification (SHA-256 mismatch).";
+                 wnd_proc(fh, WM_UPDATE_INSTALL_RESULT, 0, (LPARAM)bad);
+                 UX_EXPECT(rep, g_update_stage == UPDATE_STAGE_IDLE &&
+                                    g_update_install_error.find("SHA-256 mismatch") !=
+                                        std::string::npos,
+                           "verification failure is shown as an error");
+             },
+             paint, w, h, g_theme.bg, probes_settings());
     flow_done(rep, sum);
 }
 
@@ -1916,6 +2024,7 @@ static int run_all_flows(const std::wstring& out_dir, const wchar_t* only_flow)
     if (want(L"prompts")) flow_prompts(out_dir, sum);
     if (want(L"main_bypass_clip")) flow_main_bypass_clip(out_dir, sum);
     if (want(L"main_nav")) flow_main_nav(out_dir, sum);
+    if (want(L"settings_readiness")) flow_settings_readiness(out_dir, sum);
     if (want(L"main_sliders")) flow_main_sliders(out_dir, sum);
     if (want(L"main_profile_save")) flow_main_profile_save(out_dir, sum);
     if (want(L"main_mixer_open")) flow_main_mixer_open(out_dir, sum);

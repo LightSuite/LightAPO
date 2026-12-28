@@ -51,6 +51,7 @@ struct SetupOptions {
     bool no_desktop = false;
     bool no_startmenu = false;
     bool no_launch = false;
+    bool relaunch = false;
     bool extract_only = false;
     std::wstring extract_dir;
     DWORD wait_pid = 0;
@@ -514,6 +515,44 @@ static bool elevate_and_relaunch(const std::wstring& params)
     return true;
 }
 
+// Unattended/quiet elevation: wait for the elevated instance and propagate its
+// exit code. Returns 0 on success, 2 when UAC was cancelled, 1 otherwise.
+static int elevate_and_relaunch_wait(const std::wstring& params, DWORD* exit_code)
+{
+    if (exit_code)
+        *exit_code = 1;
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render) {
+        g_test_elevate_count++;
+        if (exit_code)
+            *exit_code = 0;
+        return 0;
+    }
+#endif
+    std::wstring self = module_path();
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"runas";
+    sei.lpFile = self.c_str();
+    sei.lpParameters = params.empty() ? nullptr : params.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei)) {
+        DWORD err = GetLastError();
+        return err == ERROR_CANCELLED ? 2 : 1;
+    }
+    if (!sei.hProcess)
+        return 1;
+    WaitForSingleObject(sei.hProcess, INFINITE);
+    DWORD code = 1;
+    if (!GetExitCodeProcess(sei.hProcess, &code))
+        code = 1;
+    CloseHandle(sei.hProcess);
+    if (exit_code)
+        *exit_code = code;
+    return 0;
+}
+
 static bool launch_installed_app()
 {
 #ifdef LIGHTAPO_TEST_RENDER
@@ -593,7 +632,7 @@ static void schedule_self_delete(const std::wstring& self)
         self_dir.resize(slash);
     std::wstring cmd_exe = system32_path(L"cmd.exe");
     std::wstring del = L"\"" + cmd_exe +
-                       L"\" /c ping -n 2 127.0.0.1 >nul & del /f /q \"" + self +
+                       L"\" /c cd /d \"%SystemRoot%\" & ping -n 2 127.0.0.1 >nul & del /f /q \"" + self +
                        L"\" & rmdir \"" + self_dir + L"\"";
     STARTUPINFOW si = {};
     si.cb = sizeof(si);
@@ -1910,6 +1949,8 @@ static SetupOptions parse_options()
             o.no_startmenu = true;
         else if (wcscmp(a, L"--no-launch") == 0)
             o.no_launch = true;
+        else if (wcscmp(a, L"--relaunch") == 0)
+            o.relaunch = true;
         else if (wcscmp(a, L"--extract") == 0 && i + 1 < argc) {
             o.extract_only = true;
             o.extract_dir = argv[++i];
@@ -1925,7 +1966,7 @@ static SetupOptions parse_options()
     return o;
 }
 
-static std::wstring build_quiet_flags()
+static std::wstring build_quiet_flags(bool include_self_delete = true)
 {
     std::wstring flags;
     if (g_opt.uninstall)
@@ -1934,6 +1975,10 @@ static std::wstring build_quiet_flags()
         flags += L" --quiet";
     if (g_opt.remove_data)
         flags += L" --remove-data";
+    if (g_opt.relaunch)
+        flags += L" --relaunch";
+    if (include_self_delete && g_opt.self_delete)
+        flags += L" --self-delete";
     return flags;
 }
 
@@ -2032,8 +2077,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     if (g_opt.quiet) {
         std::wstring flags = build_quiet_flags();
         if (!is_admin()) {
-            elevate_and_relaunch(flags);
-            return 0;
+            std::wstring child_flags = build_quiet_flags(false);
+            DWORD child_code = 1;
+            int elevation = elevate_and_relaunch_wait(child_flags, &child_code);
+            if (elevation != 0)
+                return show_quiet_error(elevation == 2
+                                            ? L"Administrator permission was denied."
+                                            : L"Could not start the elevated installer.");
+            if (g_opt.self_delete &&
+                _wcsicmp(module_path().c_str(), install_exe().c_str()) != 0)
+                schedule_self_delete(module_path());
+            return (int)child_code;
         }
         if (g_opt.uninstall) {
             std::wstring self = module_path();
@@ -2045,7 +2099,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
                     if (CopyFileW(self.c_str(), copy_path.c_str(), FALSE)) {
                         wchar_t wait[64];
                         swprintf_s(wait, 64, L" --wait-pid %lu", GetCurrentProcessId());
-                        std::wstring cmd = L"\"" + copy_path + L"\" " + flags + wait;
+                        std::wstring cmd = L"\"" + copy_path + L"\" " + flags + L" --self-delete" + wait;
                         STARTUPINFOW si = {};
                         si.cb = sizeof(si);
                         PROCESS_INFORMATION pi = {};
@@ -2060,9 +2114,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
                 }
                 return show_quiet_error(L"Could not start the uninstaller.");
             }
-            return do_quiet_uninstall();
+            int rc = do_quiet_uninstall();
+            if (rc == 0 && g_opt.self_delete &&
+                _wcsicmp(module_path().c_str(), uninstall_exe().c_str()) != 0)
+                schedule_self_delete(module_path());
+            return rc;
         }
-        return do_quiet_install();
+        int rc = do_quiet_install();
+        if (rc == 0 && g_opt.relaunch)
+            launch_installed_app();
+        if (g_opt.self_delete &&
+            _wcsicmp(module_path().c_str(), install_exe().c_str()) != 0)
+            schedule_self_delete(module_path());
+        return rc;
     }
 
     // Interactive path: setup runs asInvoker, elevates only on the final action.

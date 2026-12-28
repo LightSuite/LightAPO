@@ -11,6 +11,9 @@ $SourceDir = Split-Path $PSScriptRoot -Parent
 $InstallDir = Join-Path $env:ProgramFiles "LightAPO"
 $DataDir = Join-Path $env:ProgramData "LightAPO"
 $LegacyDataDir = Join-Path $env:ProgramData "LightEQ"
+$MpoTaskDisable = "LightAPO-MPO-Disable"
+$MpoTaskRestore = "LightAPO-MPO-Restore"
+$RepairTask = "LightAPO-Repair"
 $ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
 $EqPreClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
 $EqPostClsid = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
@@ -70,6 +73,20 @@ function Assert-AdminOwnedDirectory([string]$path, [string]$label) {
     if ($ownerSid -ne "S-1-5-32-544" -and $ownerSid -ne "S-1-5-18") {
         throw "$label owner must be Administrators or SYSTEM (found $($acl.Owner)): $path"
     }
+}
+
+function Register-MpoTask([string]$name, [string]$arguments, [string]$exePath,
+                          [string]$description = "LightAPO MPO toggle") {
+    $action = New-ScheduledTaskAction -Execute $exePath -Argument $arguments
+    $principal = New-ScheduledTaskPrincipal -GroupId "S-1-5-32-545" -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    Register-ScheduledTask -TaskName $name -TaskPath "\" -Action $action -Principal $principal -Settings $settings -Description $description -Force | Out-Null
+    # Default task ACL denies standard users Run; grant Builtin Users/Local Service Read+Execute so the app can RunEx without UAC.
+    $service = New-Object -ComObject Schedule.Service
+    $service.Connect()
+    $folder = $service.GetFolder("\")
+    $task = $folder.GetTask($name)
+    $task.SetSecurityDescriptor('D:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;GRGX;;;BU)(A;;GRGX;;;LS)', 0)
 }
 
 # The legacy folder is writable by standard users and this script runs as administrator:
@@ -395,6 +412,7 @@ New-Item -ItemType Directory -Force -Path "HKLM:\SOFTWARE\LightAPO" | Out-Null
 $targetMode = if ($SelectedTargetGuid) { "selected" } else { "all" }
 Set-RegistryValue "SOFTWARE\LightAPO" "InjectionTarget" $targetMode ([Microsoft.Win32.RegistryValueKind]::String)
 Set-RegistryValue "SOFTWARE\LightAPO" "InjectionTargetGuid" $SelectedTargetGuid ([Microsoft.Win32.RegistryValueKind]::String)
+Set-RegistryValue "SOFTWARE\LightAPO" "InstallLocation" $InstallDir ([Microsoft.Win32.RegistryValueKind]::String)
 Write-Output "Injection target: $targetMode $SelectedTargetGuid"
 
 $json = $backup | ConvertTo-Json -Depth 5
@@ -413,11 +431,39 @@ function New-LightApoShortcut([string]$folder, [string]$label) {
     $sc.Save()
     Write-Output "$label shortcut: $linkPath"
 }
+
+# Clean legacy per-user/common shortcuts before writing all-users shortcuts.
+foreach ($folderKind in @("Desktop", "Programs", "CommonDesktopDirectory", "CommonPrograms")) {
+    $dir = [Environment]::GetFolderPath($folderKind)
+    if (-not $dir) { continue }
+    foreach ($legacyName in @("LightAPO.lnk", "LightEQ.lnk")) {
+        $legacyPath = Join-Path $dir $legacyName
+        if (Test-Path -LiteralPath $legacyPath) {
+            Remove-Item -LiteralPath $legacyPath -Force
+            Write-Output "Removed legacy shortcut: $legacyPath"
+        }
+    }
+}
 if (-not $NoDesktop) {
-    New-LightApoShortcut ([Environment]::GetFolderPath("Desktop")) "Desktop"
+    $desktopCommon = [Environment]::GetFolderPath("CommonDesktopDirectory")
+    if (-not $desktopCommon) { $desktopCommon = [Environment]::GetFolderPath("Desktop") }
+    New-LightApoShortcut $desktopCommon "Desktop (all users)"
 }
 if (-not $NoStartMenu) {
-    New-LightApoShortcut ([Environment]::GetFolderPath("Programs")) "Start menu"
+    $programsCommon = [Environment]::GetFolderPath("CommonPrograms")
+    if (-not $programsCommon) { $programsCommon = [Environment]::GetFolderPath("Programs") }
+    New-LightApoShortcut $programsCommon "Start menu (all users)"
+}
+
+# One-time elevated MPO tasks: fixed installed exe path + fixed arguments, so the
+# app toggles MPO with schtasks Run/COM Run and no per-click UAC prompt.
+try {
+    Register-MpoTask $MpoTaskDisable "--mpo-apply disable" $exePath
+    Register-MpoTask $MpoTaskRestore "--mpo-apply restore" $exePath
+    Register-MpoTask $RepairTask "--quiet --relaunch" (Join-Path $InstallDir "Uninstall.exe") "LightAPO repair"
+    Write-Output "MPO and repair tasks registered."
+} catch {
+    Write-Output "Warning: could not register elevated tasks: $($_.Exception.Message)"
 }
 
 Start-Service -Name Audiosrv

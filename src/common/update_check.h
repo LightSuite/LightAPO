@@ -20,3 +20,27 @@ bool extract_json_string_value(const std::string& body, const char* key, std::st
 // Parse the fields used from /repos/.../releases/latest.
 // Returns the normalized version (without leading v) and the release page URL.
 bool parse_latest_release(const std::string& body, std::string* version, std::string* url);
+
+struct ReleaseInfo {
+    std::string version;
+    std::string url;
+    std::string setup_url;
+    std::string sha256_url;
+
+    bool downloadable() const
+    {
+        return !version.empty() && !setup_url.empty() && !sha256_url.empty();
+    }
+};
+
+// Full release parse: version, release page URL and validated Setup.exe +
+// Setup.exe.sha256 asset URLs (only from the canonical LightAPO release path).
+bool parse_latest_release_info(const std::string& body, ReleaseInfo* out);
+
+// Exact-URL validation for a release asset (version must be X.Y.Z and the URL
+// must be https://github.com/LightSuite/LightAPO/releases/download/v<ver>/<asset>).
+bool is_allowed_release_asset_url(const std::string& url, const std::string& version,
+                                  const char* asset_name);
+
+// Parse a SHA-256 sidecar ("<64 hex>  filename"); outputs lowercase hex.
+bool parse_sha256_sidecar(const std::string& text, std::string* hex_lower);

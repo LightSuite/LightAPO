@@ -10,10 +10,10 @@ Sources: `src\gui\eq_gui.cpp`, `presets_window.cpp`, `recordings_window.cpp`,
 Harness legend (windowless, tests only, fake state, gitignored output):
 
 - `render:<screen>/<case>` - `build\test_render.exe --render build\qa\renders`
-  (48 cases x 4 variants light/dark x 96/144 = 192 PNG, 0 failures;
+  (50 cases x 4 variants light/dark x 96/144 = 200 PNG, 0 failures;
   per-PNG text guard in `render_text_guard.h`).
 - `flow:<flow>#NN` - `build\test_render.exe --flows build\qa\flows`
-  (17 flows / 103 steps / 103 PNG at light-96, 0 failures; real
+  (18 flows / 107 steps / 107 PNG at light-96, 0 failures; real
   hit-tests, window-proc handlers, prompt state machine).
 - `engine` / `com` - `test_engine.exe` / `test_com.exe` exit 0
   (DSP/config/identity/dev walls; COM exports + offline pipeline).
@@ -50,8 +50,9 @@ windowless, reason) | **pending** (harness item feasible, not written).
 | Control | Code | Status |
 |---|---|---|
 | Back button / Esc | `paint_page_header`, VK_ESCAPE | tested `flow:main_nav#06` |
-| Switches: Start with Windows (`SETTINGS_ID_STARTUP`), Close to tray, Topmost, Start minimized, Remember position, Realtek popup, MPO, Update auto, Embedded windows | `WM_COMMAND 6001..6009` | pixels `render:settings/normal|checking|error|long-text`; click/toggle handlers = **pending** (no flow step; startup/MPO/update are DEV-walled, NC for real effect) |
-| Updates & diagnostics card: `Check now`, `Update now`, `Copy report` | `paint_settings`, `handle_update_result` | state pixels `render:settings/checking|error|long-text`; real network check = **NC** (WinHTTP), clipboard copy = **pending** (pure `diagnostics_logic` unit tests only) |
+| Switches: Start with Windows (`SETTINGS_ID_STARTUP`), Close to tray, Topmost, Start minimized, Remember position, Realtek popup, MPO, Update auto, Embedded windows | `WM_COMMAND 6001..6009` | pixels `render:settings/normal|needs-repair|checking|downloading|error|long-text`; click/toggle handlers = **pending** (no flow step; startup/MPO are DEV-walled, NC for real effect; MPO uses setup-created elevated tasks with UAC fallback) |
+| System readiness card: install/APO/audio service/render output summary + `Repair` | `collect_readiness_state`, `readiness_summary_line`, `readiness_detail_line`, `repair_installation` | pure state formatting `engine`; pixels `render:settings/normal|needs-repair`; fake click/DEV wall `flow:settings_readiness#01..02`; real repair/UAC = **NC** |
+| Updates & diagnostics card: `Check now` / `Download & Install`, progress, `Copy report` | `paint_settings`, `start_update_check`, `start_update_install`, `update_install_thread`, `handle_update_install_result` | state pixels `render:settings/checking|downloading|error|long-text`; fake click/progress/error `flow:settings_readiness#03`; release/asset URL + SHA-256 sidecar parsers `engine`; real network/download/install = **NC** in harness |
 
 ## 3. Microphone page (`paint_microphone`)
 
@@ -166,7 +167,7 @@ windowless, reason) | **pending** (harness item feasible, not written).
 | Surface | Code | Status |
 |---|---|---|
 | Setup pages: Install options, Target folder, SYSTEM CHECK, progress, Done, Error, Uninstall confirm, Uninstall done | `render_setup.cpp` | pixels only `render:installer/options|target|done|uninstall|uninstall-done|error` (6 cases x 4 = 24 PNG); buttons/wizard clicks = **pending** (no flow harness for setup.exe) |
-| Real elevated install/uninstall, shortcuts, task creation, payload extraction | `setup.cpp`, scripts | **NC** (UAC/install forbidden in this phase; `src\tests\test_installer.ps1` is the separate sandboxed gate) |
+| Real elevated install/uninstall, shortcuts, task creation, payload extraction | `setup.cpp`, scripts | **NC** in harness (UAC/install forbidden); `src\tests\test_installer.ps1`/`test_uninstaller.ps1` cover script helpers/parse; `test_setup.ps1` covers real install/uninstall incl. all-users shortcut, InstallLocation and MPO task checks |
 | APO DLL + COM registration / endpoint setup | `src\apo`, `scripts\install.ps1` | `com` exit 0 offline pipeline; real COM/endpoints = **NC** |
 
 ## 13. App-level surfaces
@@ -174,7 +175,7 @@ windowless, reason) | **pending** (harness item feasible, not written).
 | Surface | Code | Status |
 |---|---|---|
 | Config/profile persistence, active profile, history | `config_format`, `preset_utils`, `presets_logic` | `engine` pure tests; real disk writes in flows are in test seams (no live `%ProgramData%` writes) |
-| Update check (WinHTTP, 1x/24h) | `update_check.*` | **NC** (network) + DEV blocked |
+| Update check (WinHTTP, 1x/24h) + download/SHA-256/install | `update_check.*`, `eq_gui` | **NC** (network/elevation) + DEV blocked; pure release/asset URL and sidecar parsing in `engine`, fake flow in `flow:settings_readiness#03` |
 | LightLink bus (poll 1 s, publish state) | `lightlink.cpp` | **NC** (IPC/other app); DEV blocked |
 | Global hotkey (prod) | `eq_gui.cpp` `RegisterHotKey` | **NC** (OS hotkey delivery; DEV wall disables it) |
 | Embedded windows host (Presets / Recordings / Mixer / Recorder setup inside main) | `EmbeddedWindows` setting, `paint_all` | pixels `render:presets/embedded`, `recordings/embedded`; host input-blocking/close/repaint = **pending** |

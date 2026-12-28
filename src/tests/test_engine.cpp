@@ -265,6 +265,71 @@ static void run_checks()
     check(!parse_latest_release("{\"tag_name\":\"v1.2.13\"}", &ver, &url),
           "missing release URL rejected", 0);
 
+    ReleaseInfo release;
+    const std::string release_body =
+        "{\"tag_name\":\"v1.2.13\",\"html_url\":"
+        "\"https://github.com/LightSuite/LightAPO/releases/tag/v1.2.13\",\"assets\":["
+        "{\"name\":\"LightAPO-Setup.exe.sha256\",\"browser_download_url\":"
+        "\"https://github.com/LightSuite/LightAPO/releases/download/v1.2.13/LightAPO-Setup.exe.sha256\"},"
+        "{\"name\":\"LightAPO-Setup.exe\",\"browser_download_url\":"
+        "\"https://github.com/LightSuite/LightAPO/releases/download/v1.2.13/LightAPO-Setup.exe\"}]}";
+    check(parse_latest_release_info(release_body, &release) && release.version == "1.2.13" &&
+              release.downloadable() &&
+              is_allowed_release_asset_url(release.setup_url, release.version,
+                                           "LightAPO-Setup.exe") &&
+              is_allowed_release_asset_url(release.sha256_url, release.version,
+                                           "LightAPO-Setup.exe.sha256"),
+          "release assets parsed and validated", 0);
+    ReleaseInfo bad_release;
+    const std::string evil_body =
+        "{\"tag_name\":\"v1.2.13\",\"html_url\":"
+        "\"https://github.com/LightSuite/LightAPO/releases/tag/v1.2.13\",\"assets\":["
+        "{\"browser_download_url\":\"https://evil.example/LightAPO-Setup.exe\"},"
+        "{\"browser_download_url\":"
+        "\"https://github.com/LightSuite/LightAPO/releases/download/v1.2.13/../LightAPO-Setup.exe\"}]}";
+    check(parse_latest_release_info(evil_body, &bad_release) && !bad_release.downloadable(),
+          "untrusted release asset URLs ignored", 0);
+    check(!is_allowed_release_asset_url(
+              "https://github.com/LightSuite/LightAPO/releases/download/v1.2.14/LightAPO-Setup.exe",
+              "1.2.13", "LightAPO-Setup.exe") &&
+              !is_allowed_release_asset_url(
+                  "http://github.com/LightSuite/LightAPO/releases/download/v1.2.13/LightAPO-Setup.exe",
+                  "1.2.13", "LightAPO-Setup.exe"),
+          "release asset URL requires exact canonical HTTPS path", 0);
+    std::string sidecar_hash;
+    const std::string hash64 =
+        "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
+    check(parse_sha256_sidecar(hash64 + "  LightAPO-Setup.exe\r\n", &sidecar_hash) &&
+              sidecar_hash == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "sha256 sidecar parsed lowercase", 0);
+    check(!parse_sha256_sidecar("0123456789abcdef", &sidecar_hash) &&
+              !parse_sha256_sidecar(std::string(64, 'z'), &sidecar_hash),
+          "invalid sha256 sidecar rejected", 0);
+
+    ReadinessState ready;
+    ready.installed = true;
+    ready.installed_version = "1.4.4";
+    ready.apo_registered = true;
+    ready.apo_dll_exists = true;
+    ready.audio_service_exists = true;
+    ready.audio_service_running = true;
+    ready.active_render_devices = 2;
+    ready.active_render_devices_with_apo = 1;
+    check(readiness_all_ok(ready) && readiness_summary_line(ready) == "All checks passed" &&
+              readiness_detail_line(ready) ==
+                  "Installed v1.4.4 | APO registered | Audio service running | "
+                  "1 output using LightAPO",
+          "readiness summary reports all checks passed", 0);
+    ReadinessState broken = ready;
+    broken.apo_registered = false;
+    broken.audio_service_running = false;
+    broken.active_render_devices_with_apo = 0;
+    check(!readiness_all_ok(broken) &&
+              readiness_summary_line(broken).rfind("Needs repair:", 0) == 0 &&
+              readiness_detail_line(broken).find("APO not registered") != std::string::npos &&
+              readiness_detail_line(broken).find("Audio service stopped") != std::string::npos,
+          "readiness summary reports missing APO and stopped service", 0);
+
     std::string cleaned;
     const char* err = nullptr;
     bool name_ok = valid_preset_name("  Rock  ", &cleaned, &err);

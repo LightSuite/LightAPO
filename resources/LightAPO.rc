@@ -1,4 +1,5 @@
 1 ICON "lightapo.ico"
+1 24 "LightAPO.manifest"
 106 RCDATA "profiles\\Default.txt"
 107 RCDATA "profiles\\Bass Clarity.txt"
 108 RCDATA "profiles\\Classical.txt"

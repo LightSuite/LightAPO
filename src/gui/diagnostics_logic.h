@@ -93,3 +93,19 @@ std::string trim_log_tail(std::string data, bool truncated, int max_lines);
 std::string tail_of_text(const std::string& text, size_t max_bytes, int max_lines);
 std::string format_audio_endpoints(const std::vector<AudioEndpointSnapshot>& endpoints);
 std::string build_diagnostics_report_text(const DiagnosticsSnapshot& snapshot);
+
+// System readiness checks surfaced in Settings (pure formatting for tests).
+struct ReadinessState {
+    bool installed = false;
+    std::string installed_version;
+    bool apo_registered = false;
+    bool apo_dll_exists = false;
+    bool audio_service_exists = false;
+    bool audio_service_running = false;
+    int active_render_devices = 0;
+    int active_render_devices_with_apo = 0;
+};
+
+bool readiness_all_ok(const ReadinessState& s);
+std::string readiness_summary_line(const ReadinessState& s);
+std::string readiness_detail_line(const ReadinessState& s);

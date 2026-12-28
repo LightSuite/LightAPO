@@ -150,6 +150,24 @@ bool apply_case(const wchar_t* screen, const wchar_t* name)
         g_driver_version.clear();
         g_update_checking = g_update_error = g_update_checked = false;
         g_update_latest.clear();
+        g_update_url.clear();
+        g_update_setup_url.clear();
+        g_update_sha_url.clear();
+        g_update_stage = UPDATE_STAGE_IDLE;
+        g_update_percent = -1;
+        g_update_install_error.clear();
+        g_update_pending_install = false;
+        g_repair_btn_hover = g_repair_btn_pressed = false;
+        g_fake_readiness_enabled = true;
+        g_fake_readiness = ReadinessState{};
+        g_fake_readiness.installed = true;
+        g_fake_readiness.installed_version = LIGHTAPO_VERSION_ANSI;
+        g_fake_readiness.apo_registered = true;
+        g_fake_readiness.apo_dll_exists = true;
+        g_fake_readiness.audio_service_exists = true;
+        g_fake_readiness.audio_service_running = true;
+        g_fake_readiness.active_render_devices = 1;
+        g_fake_readiness.active_render_devices_with_apo = 1;
         g_preset_scope = kPresetScopeMixer;
         g_update_auto = true;
         g_embedded_windows = false;
@@ -160,8 +178,25 @@ bool apply_case(const wchar_t* screen, const wchar_t* name)
             g_fake_settings[i] = fake[i];
         if (wcscmp(name, L"normal") == 0)
             return true;
+        if (wcscmp(name, L"needs-repair") == 0) {
+            g_fake_readiness.apo_registered = false;
+            g_fake_readiness.audio_service_running = false;
+            g_fake_readiness.active_render_devices_with_apo = 0;
+            return true;
+        }
         if (wcscmp(name, L"checking") == 0) {
             g_update_checking = true;
+            g_update_stage = UPDATE_STAGE_CHECKING;
+            return true;
+        }
+        if (wcscmp(name, L"downloading") == 0) {
+            g_update_latest = "9.9.9";
+            g_update_setup_url =
+                "https://github.com/LightSuite/LightAPO/releases/download/v9.9.9/LightAPO-Setup.exe";
+            g_update_sha_url =
+                "https://github.com/LightSuite/LightAPO/releases/download/v9.9.9/LightAPO-Setup.exe.sha256";
+            g_update_stage = UPDATE_STAGE_DOWNLOADING;
+            g_update_percent = 42;
             return true;
         }
         if (wcscmp(name, L"error") == 0) {
@@ -175,6 +210,10 @@ bool apply_case(const wchar_t* screen, const wchar_t* name)
             g_driver_name = "Realtek High Definition Audio Driver With An Extremely Long Name For Ellipsis";
             g_driver_version = "6.0.1.12345";
             g_update_latest = "9.9.9";
+            g_update_setup_url =
+                "https://github.com/LightSuite/LightAPO/releases/download/v9.9.9/LightAPO-Setup.exe";
+            g_update_sha_url =
+                "https://github.com/LightSuite/LightAPO/releases/download/v9.9.9/LightAPO-Setup.exe.sha256";
             return true;
         }
         return false;
@@ -628,11 +667,9 @@ std::vector<RenderLabelProbe> expected_labels(const wchar_t* screen, const wchar
     }
     if (wcscmp(screen, L"settings") == 0) {
         add(L"title", 32, 8, 200, 42);
-        add(L"audio driver", 44, 86, 200, 102);
-        if (g_realtek_detected)
-            add(L"driver name", 44, 102, 400, 124);
-        else
-            add(L"driver status", 44, 108, 400, 130);
+        add(L"system readiness", 44, 86, 200, 102);
+        add(L"readiness status", 44, 106, 400, 124);
+        add(L"readiness detail", 44, 132, 400, 146);
         add(L"updates card", 44, 732, 250, 748);
         add(L"update status", 44, 750, 400, 772);
         add(L"copy report", 770, 770, 902, 792);
@@ -853,8 +890,8 @@ const ScreenCase kCases[] = {
     { L"main", L"long-profile" }, { L"main", L"extreme" },
     { L"presets", L"normal" },  { L"presets", L"empty-user" }, { L"presets", L"snapshots" },
     { L"presets", L"long-names" }, { L"presets", L"status" },  { L"presets", L"embedded" },
-    { L"settings", L"normal" }, { L"settings", L"checking" }, { L"settings", L"error" },
-    { L"settings", L"long-text" },
+    { L"settings", L"normal" }, { L"settings", L"needs-repair" }, { L"settings", L"checking" },
+    { L"settings", L"downloading" }, { L"settings", L"error" }, { L"settings", L"long-text" },
     { L"microphone", L"empty" }, { L"microphone", L"normal" }, { L"microphone", L"muted" },
     { L"microphone", L"unavailable" },
     { L"connectors", L"empty" }, { L"connectors", L"normal" }, { L"connectors", L"extreme" },

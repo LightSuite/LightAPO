@@ -5,6 +5,9 @@ $ErrorActionPreference = "Stop"
 $InstallDir = Join-Path $env:ProgramFiles "LightAPO"
 $DataDir = Join-Path $env:ProgramData "LightAPO"
 $LegacyDataDir = Join-Path $env:ProgramData "LightEQ"
+$MpoTaskDisable = "LightAPO-MPO-Disable"
+$MpoTaskRestore = "LightAPO-MPO-Restore"
+$RepairTask = "LightAPO-Repair"
 $ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
 $EqPreClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
 $EqPostClsid = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
@@ -91,6 +94,25 @@ function Test-GuidText($text) {
     return [string]$text -match '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$'
 }
 
+function Remove-MpoTask([string]$name) {
+    try {
+        Unregister-ScheduledTask -TaskName $name -TaskPath "\" -Confirm:$false -ErrorAction Stop | Out-Null
+    } catch {
+        try { & schtasks.exe /delete /tn $name /f | Out-Null } catch {}
+    }
+}
+
+function Remove-LightApoShortcuts {
+    foreach ($folderKind in @("Desktop", "Programs", "CommonDesktopDirectory", "CommonPrograms")) {
+        $dir = [Environment]::GetFolderPath($folderKind)
+        if (-not $dir) { continue }
+        foreach ($name in @("LightAPO.lnk", "LightEQ.lnk")) {
+            $linkPath = Join-Path $dir $name
+            if (Test-Path -LiteralPath $linkPath) { Remove-Item -LiteralPath $linkPath -Force }
+        }
+    }
+}
+
 $backupPath = Join-Path $DataDir "backup.json"
 if (-not (Test-Path -LiteralPath $backupPath)) {
     $legacyBackup = Join-Path $LegacyDataDir "backup.json"
@@ -168,6 +190,10 @@ foreach ($folder in @("Desktop", "Programs")) {
         if (Test-Path $linkPath) { Remove-Item $linkPath -Force }
     }
 }
+Remove-LightApoShortcuts
+Remove-MpoTask $MpoTaskDisable
+Remove-MpoTask $MpoTaskRestore
+Remove-MpoTask $RepairTask
 
 # Settings of every signed-in user, because the administrator may be a different account.
 $users = [Microsoft.Win32.Registry]::Users
@@ -182,6 +208,7 @@ foreach ($sid in @($users.GetSubKeyNames() | Where-Object { $_ -match '^S-1-(5-2
     $runKey = $users.OpenSubKey("$sid\Software\Microsoft\Windows\CurrentVersion\Run", $true)
     if ($runKey) {
         $runKey.DeleteValue("LightAPO", $false)
+        $runKey.DeleteValue("LightEQ", $false)
         $runKey.Close()
     }
 }

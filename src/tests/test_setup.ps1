@@ -27,6 +27,8 @@ function Run([string]$exe, [string]$arguments) {
 }
 function Test-Removed {
     Check (-not (Test-Path $install)) "the program folder is gone"
+    Check ($null -eq (Get-ScheduledTask -TaskName "LightAPO-MPO-Disable" -ErrorAction SilentlyContinue)) "MPO disable task is gone"
+    Check ($null -eq (Get-ScheduledTask -TaskName "LightAPO-MPO-Restore" -ErrorAction SilentlyContinue)) "MPO restore task is gone"
     Check (-not (Test-Path $apoKey)) "the audio component is unregistered"
     Check (-not (Test-Path $classKey)) "the COM class is unregistered"
     Check (-not (Test-Path $uninstallKey)) "the entry in Settings > Apps is gone"
@@ -44,6 +46,15 @@ function Test-Removed {
 Run $setup "--quiet"
 Check (Test-Path "$install\LightAPO.dll") "the program is installed"
 Check (Test-Path $apoKey) "the audio component is registered"
+Check ((Get-ItemProperty $uninstallKey).InstallLocation -eq $install) "InstallLocation is registered"
+$mpoDisable = Get-ScheduledTask -TaskName "LightAPO-MPO-Disable" -ErrorAction SilentlyContinue
+Check ($null -ne $mpoDisable) "MPO disable task is registered"
+if ($mpoDisable) {
+    Check ($mpoDisable.Actions[0].Execute -ieq "$install\LightAPO.exe" -and
+           $mpoDisable.Actions[0].Arguments -eq "--mpo-apply disable") "MPO disable task action is fixed and validated"
+}
+$commonDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+Check ($commonDesktop -and (Test-Path (Join-Path $commonDesktop "LightAPO.lnk"))) "all-users desktop shortcut is created"
 if ($failed) {
     Write-Output "Install log:"
     Get-Content "$env:SystemRoot\Logs\LightAPO-install.log" -ErrorAction SilentlyContinue

@@ -1,3 +1,6 @@
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #include <windows.h>
 #include <mmsystem.h>
 #include <commctrl.h>
@@ -5,6 +8,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <winhttp.h>
+#include <bcrypt.h>
+#include <taskschd.h>
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -47,6 +52,8 @@ namespace Gdiplus { using std::min; using std::max; }
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "taskschd.lib")
 #endif
 
 enum {
@@ -60,6 +67,8 @@ enum {
     TIMER_LINK = 8,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
+    WM_UPDATE_PROGRESS = WM_APP + 13,
+    WM_UPDATE_INSTALL_RESULT = WM_APP + 14,
     PROFILE_ID_SAVE = 9001,
     PROFILE_ID_SAVE_AS = 9002,
     PROFILE_ID_RENAME = 9003,
@@ -141,22 +150,26 @@ static const int kBackL = 832;
 static const int kBackT = 23;
 static const int kBackR = 928;
 static const int kBackB = 53;
-static const int kDriverCardY = 78;
-static const int kDriverCardH = 76;
-static const int kMicNavL = 616;
-static const int kMicNavT = 100;
-static const int kMicNavR = 760;
-static const int kMicNavB = 136;
-static const int kConnNavL = 772;
-static const int kConnNavT = 100;
-static const int kConnNavR = 916;
-static const int kConnNavB = 136;
-static const int kSetCardY = 162;
-static const int kSetCardH = 454;
+static const int kReadyCardY = 78;
+static const int kReadyCardH = 112;
+static const int kMicNavL = 588;
+static const int kMicNavT = 116;
+static const int kMicNavR = 692;
+static const int kMicNavB = 152;
+static const int kConnNavL = 700;
+static const int kConnNavT = 116;
+static const int kConnNavR = 804;
+static const int kConnNavB = 152;
+static const int kRepairBtnL = 812;
+static const int kRepairBtnT = 116;
+static const int kRepairBtnR = 916;
+static const int kRepairBtnB = 152;
+static const int kSetCardY = 198;
+static const int kSetCardH = 418;
 static const int kSetRowX = 28;
-static const int kSetRowY = 166;
+static const int kSetRowY = 200;
 static const int kSetRowW = 904;
-static const int kSetRowH = 50;
+static const int kSetRowH = 46;
 static const int kSetRowCount = 9;
 static const int kPresetCardY = 624;
 static const int kPresetCardH = 92;
@@ -169,13 +182,17 @@ static const int kScopeSegR[3] = { 630, 744, 914 };
 static const int kUpdateCardY = 724;
 static const int kUpdateCardH = 90;
 static const int kUpdateBtnL = 592;
-static const int kUpdateBtnT = 761;
+static const int kUpdateBtnT = 749;
 static const int kUpdateBtnR = 748;
-static const int kUpdateBtnB = 801;
+static const int kUpdateBtnB = 789;
 static const int kDiagBtnL = 756;
-static const int kDiagBtnT = 761;
+static const int kDiagBtnT = 749;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 801;
+static const int kDiagBtnB = 789;
+static const int kUpdateProgressL = 44;
+static const int kUpdateProgressT = 794;
+static const int kUpdateProgressR = 536;
+static const int kUpdateProgressB = 800;
 
 // Microphone page layout.
 static const int kMicVolCardY = 78;
@@ -327,10 +344,20 @@ static bool g_update_checked = false;
 static bool g_update_error = false;
 static std::string g_update_latest;
 static std::string g_update_url;
+static std::string g_update_setup_url;
+static std::string g_update_sha_url;
+static int g_update_stage = 0; // 0 idle, 1 checking, 2 downloading, 3 verifying, 4 installing
+static int g_update_percent = -1;
+static std::string g_update_install_error;
+static bool g_update_pending_install = false;
 static bool g_update_btn_hover = false;
 static bool g_update_btn_pressed = false;
+static bool g_repair_btn_hover = false;
+static bool g_repair_btn_pressed = false;
 static bool g_diag_btn_hover = false;
 static bool g_diag_btn_pressed = false;
+static ReadinessState g_cached_readiness;
+static bool g_readiness_valid = false;
 static int g_preset_scope = kPresetScopeMixer;
 static int g_scope_hover = -1;
 static int g_scope_pressed = -1;
@@ -603,6 +630,11 @@ static bool point_in_update_button(int x, int y)
     return point_in(x, y, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB);
 }
 
+static bool point_in_repair_button(int x, int y)
+{
+    return point_in(x, y, kRepairBtnL, kRepairBtnT, kRepairBtnR, kRepairBtnB);
+}
+
 static bool point_in_diag_button(int x, int y)
 {
     return point_in(x, y, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB);
@@ -771,6 +803,8 @@ static void reset_page_interaction()
     g_back_pressed = false;
     g_update_btn_hover = false;
     g_update_btn_pressed = false;
+    g_repair_btn_hover = false;
+    g_repair_btn_pressed = false;
     g_diag_btn_hover = false;
     g_diag_btn_pressed = false;
     g_scope_hover = -1;
@@ -2105,8 +2139,178 @@ static bool run_elevated_reg(const wchar_t* args)
     return true;
 }
 
+static const wchar_t* kMpoTaskDisable = L"LightAPO-MPO-Disable";
+static const wchar_t* kMpoTaskRestore = L"LightAPO-MPO-Restore";
+static const wchar_t* kRepairTask = L"LightAPO-Repair";
+
+static bool apply_mpo_registry_direct(bool disable)
+{
+    if (lighteq_dev_mode())
+        return false;
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\Dwm", 0, nullptr, 0,
+                        KEY_SET_VALUE | KEY_QUERY_VALUE, nullptr, &key,
+                        nullptr) != ERROR_SUCCESS)
+        return false;
+    bool ok = false;
+    if (disable) {
+        DWORD value = 5;
+        ok = RegSetValueExW(key, L"OverlayTestMode", 0, REG_DWORD, (const BYTE*)&value,
+                            sizeof(value)) == ERROR_SUCCESS;
+    } else {
+        LONG rc = RegDeleteValueW(key, L"OverlayTestMode");
+        ok = rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND;
+    }
+    RegCloseKey(key);
+    if (!ok)
+        return false;
+    return disable ? mpo_disabled() : !mpo_disabled();
+}
+
+static std::wstring trim_ws(const std::wstring& value)
+{
+    size_t a = 0, b = value.size();
+    while (a < b && (value[a] == L' ' || value[a] == L'\t' || value[a] == L'\r' ||
+                     value[a] == L'\n'))
+        a++;
+    while (b > a && (value[b - 1] == L' ' || value[b - 1] == L'\t' ||
+                     value[b - 1] == L'\r' || value[b - 1] == L'\n'))
+        b--;
+    return value.substr(a, b - a);
+}
+
+static std::wstring strip_quotes(std::wstring value)
+{
+    value = trim_ws(value);
+    if (value.size() >= 2 && value.front() == L'"' && value.back() == L'"')
+        value = value.substr(1, value.size() - 2);
+    return value;
+}
+
+static std::wstring bstr_text(BSTR value)
+{
+    if (!value)
+        return std::wstring();
+    std::wstring out(value, SysStringLen(value));
+    SysFreeString(value);
+    return out;
+}
+
+// Runs a one-time elevated task created by Setup after validating that its
+// action still points at the expected executable and fixed arguments. Anything
+// else is treated as missing so the caller can fall back safely.
+static bool run_validated_elevated_task(const wchar_t* task_name, const std::wstring& expected_exe,
+                                        const wchar_t* expected_args)
+{
+    if (lighteq_dev_mode() || !task_name || expected_exe.empty() || !expected_args)
+        return false;
+    HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool co_init = SUCCEEDED(co_hr);
+    ITaskService* service = nullptr;
+    ITaskFolder* root = nullptr;
+    IRegisteredTask* task = nullptr;
+    ITaskDefinition* def = nullptr;
+    IActionCollection* actions = nullptr;
+    IAction* action = nullptr;
+    IExecAction* exec = nullptr;
+    bool valid = false;
+    bool started = false;
+    HRESULT hr = CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_ITaskService, (void**)&service);
+    if (SUCCEEDED(hr) && service) {
+        VARIANT empty;
+        VariantInit(&empty);
+        hr = service->Connect(empty, empty, empty, empty);
+        if (SUCCEEDED(hr)) {
+            BSTR folder = SysAllocString(L"\\");
+            hr = service->GetFolder(folder, &root);
+            SysFreeString(folder);
+        }
+        if (SUCCEEDED(hr) && root) {
+            BSTR name = SysAllocString(task_name);
+            hr = root->GetTask(name, &task);
+            SysFreeString(name);
+        }
+        if (SUCCEEDED(hr) && task) {
+            hr = task->get_Definition(&def);
+            if (SUCCEEDED(hr) && def) {
+                hr = def->get_Actions(&actions);
+                if (SUCCEEDED(hr) && actions) {
+                    hr = actions->get_Item(1, &action);
+                    if (SUCCEEDED(hr) && action)
+                        hr = action->QueryInterface(IID_IExecAction, (void**)&exec);
+                }
+            }
+        }
+        if (SUCCEEDED(hr) && exec) {
+            BSTR path = nullptr, args = nullptr;
+            if (SUCCEEDED(exec->get_Path(&path)) && SUCCEEDED(exec->get_Arguments(&args))) {
+                std::wstring task_exe = strip_quotes(bstr_text(path));
+                std::wstring task_args = trim_ws(bstr_text(args));
+                valid = _wcsicmp(task_exe.c_str(), expected_exe.c_str()) == 0 &&
+                        _wcsicmp(task_args.c_str(), expected_args) == 0;
+            } else {
+                if (path) SysFreeString(path);
+                if (args) SysFreeString(args);
+            }
+        }
+        if (valid && task) {
+            VARIANT params;
+            VariantInit(&params);
+            IRunningTask* running = nullptr;
+            if (SUCCEEDED(task->Run(params, &running))) {
+                started = true;
+                if (running)
+                    running->Release();
+            }
+        }
+    }
+    if (exec) exec->Release();
+    if (action) action->Release();
+    if (actions) actions->Release();
+    if (def) def->Release();
+    if (task) task->Release();
+    if (root) root->Release();
+    if (service) service->Release();
+    if (co_init)
+        CoUninitialize();
+    return started;
+}
+
+// Runs the one-time elevated MPO task created by Setup. The task action must
+// point at this exact installed executable and the fixed MPO argument; anything
+// else is treated as missing so the caller falls back to the UAC prompt.
+static bool run_mpo_task(bool disable)
+{
+    if (lighteq_dev_mode())
+        return false;
+    wchar_t module[MAX_PATH] = {};
+    DWORD module_len = GetModuleFileNameW(nullptr, module, MAX_PATH);
+    if (module_len == 0 || module_len >= MAX_PATH)
+        return false;
+    if (!run_validated_elevated_task(disable ? kMpoTaskDisable : kMpoTaskRestore, module,
+                                     disable ? L"--mpo-apply disable" : L"--mpo-apply restore"))
+        return false;
+    for (int i = 0; i < 50; ++i) {
+        if (disable ? mpo_disabled() : !mpo_disabled())
+            return true;
+        Sleep(100);
+    }
+    return false;
+}
+
+static bool run_repair_task(const std::wstring& uninstaller)
+{
+    return run_validated_elevated_task(kRepairTask, uninstaller, L"--quiet --relaunch");
+}
+
 static bool set_mpo_disabled(bool disable)
 {
+    if (lighteq_dev_mode())
+        return false;
+    if (run_mpo_task(disable))
+        return true;
+    // Fallback only when the one-time elevated task is missing/invalid.
     wchar_t args[512];
     if (disable) {
         swprintf_s(args, L"add \"HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\" /v OverlayTestMode "
@@ -2402,17 +2606,55 @@ static void show_native_notification(HWND hwnd, const char* title, const char* b
     show_tray_notification(title, body);
 }
 
+enum UpdateStage {
+    UPDATE_STAGE_IDLE = 0,
+    UPDATE_STAGE_CHECKING = 1,
+    UPDATE_STAGE_DOWNLOADING = 2,
+    UPDATE_STAGE_VERIFYING = 3,
+    UPDATE_STAGE_INSTALLING = 4
+};
+
 struct UpdateResult {
     bool manual;
     bool ok;
     std::string latest;
     std::string url;
+    std::string setup_url;
+    std::string sha_url;
 };
 
 struct UpdateJob {
     HWND hwnd;
     bool manual;
 };
+
+struct UpdateInstallJob {
+    HWND hwnd;
+    std::string version;
+    std::string setup_url;
+    std::string sha_url;
+};
+
+struct UpdateInstallResult {
+    bool ok;
+    bool canceled;
+    std::string message;
+};
+
+#ifdef LIGHTAPO_TEST_RENDER
+static int g_test_update_check_count = 0;
+static int g_test_update_install_count = 0;
+#endif
+
+static bool update_busy()
+{
+    return g_update_stage != UPDATE_STAGE_IDLE;
+}
+
+static bool update_button_disabled()
+{
+    return update_busy() || lighteq_dev_mode();
+}
 
 static bool update_available()
 {
@@ -2422,55 +2664,311 @@ static bool update_available()
     return version_is_newer(g_update_latest.c_str(), current);
 }
 
-static bool http_get_latest_release(std::string& body)
+static bool update_has_valid_assets()
 {
-    HINTERNET session = WinHttpOpen(L"LightAPO/" LIGHTAPO_VERSION_WIDE,
-                                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session)
-        session = WinHttpOpen(L"LightAPO/" LIGHTAPO_VERSION_WIDE,
-                              WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session)
+    return is_allowed_release_asset_url(g_update_setup_url, g_update_latest,
+                                        "LightAPO-Setup.exe") &&
+           is_allowed_release_asset_url(g_update_sha_url, g_update_latest,
+                                        "LightAPO-Setup.exe.sha256");
+}
+
+struct HttpGetHandles {
+    HINTERNET session = nullptr;
+    HINTERNET connect = nullptr;
+    HINTERNET request = nullptr;
+
+    ~HttpGetHandles()
+    {
+        close_request();
+        if (session)
+            WinHttpCloseHandle(session);
+    }
+
+    void close_request()
+    {
+        if (request) {
+            WinHttpCloseHandle(request);
+            request = nullptr;
+        }
+        if (connect) {
+            WinHttpCloseHandle(connect);
+            connect = nullptr;
+        }
+    }
+};
+
+static bool http_crack_https(const std::wstring& url, std::wstring& host, std::wstring& path,
+                             INTERNET_PORT& port)
+{
+    URL_COMPONENTS uc = {};
+    uc.dwStructSize = sizeof(uc);
+    uc.dwHostNameLength = (DWORD)-1;
+    uc.dwUrlPathLength = (DWORD)-1;
+    uc.dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(url.c_str(), (DWORD)url.size(), 0, &uc))
         return false;
-    WinHttpSetTimeouts(session, 3000, 3000, 3000, 5000);
-    HINTERNET connect = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!connect) {
-        WinHttpCloseHandle(session);
+    if (uc.nScheme != INTERNET_SCHEME_HTTPS || !uc.lpszHostName || uc.dwHostNameLength == 0)
+        return false;
+    host.assign(uc.lpszHostName, uc.dwHostNameLength);
+    path.clear();
+    if (uc.lpszUrlPath && uc.dwUrlPathLength > 0)
+        path.assign(uc.lpszUrlPath, uc.dwUrlPathLength);
+    if (uc.lpszExtraInfo && uc.dwExtraInfoLength > 0)
+        path.append(uc.lpszExtraInfo, uc.dwExtraInfoLength);
+    if (path.empty())
+        path = L"/";
+    port = uc.nPort ? uc.nPort : INTERNET_DEFAULT_HTTPS_PORT;
+    return true;
+}
+
+static bool http_host_allowed(const std::wstring& host, bool api_request)
+{
+    if (api_request)
+        return _wcsicmp(host.c_str(), L"api.github.com") == 0;
+    if (_wcsicmp(host.c_str(), L"github.com") == 0)
+        return true;
+    static const wchar_t* suffix = L".githubusercontent.com";
+    const size_t suffix_len = wcslen(suffix);
+    if (host.size() > suffix_len &&
+        _wcsicmp(host.c_str() + host.size() - suffix_len, suffix) == 0)
+        return true;
+    return false;
+}
+
+static bool http_open_get(const std::wstring& url, bool api_request, HttpGetHandles& h,
+                          std::string& error)
+{
+    h.session = WinHttpOpen(L"LightAPO/" LIGHTAPO_VERSION_WIDE,
+                            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!h.session)
+        h.session = WinHttpOpen(L"LightAPO/" LIGHTAPO_VERSION_WIDE,
+                                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!h.session) {
+        error = "Could not initialize HTTP.";
         return false;
     }
-    HINTERNET request = WinHttpOpenRequest(connect, L"GET",
-                                           L"/repos/LightSuite/LightAPO/releases/latest",
-                                           nullptr, WINHTTP_NO_REFERER,
-                                           WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    bool ok = false;
-    if (request) {
-        const wchar_t* headers =
-            L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
-        if (WinHttpSendRequest(request, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-            WinHttpReceiveResponse(request, nullptr)) {
-            DWORD status = 0, status_size = sizeof(status);
-            if (WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
-                                    WINHTTP_NO_HEADER_INDEX) &&
-                status == 200) {
-                DWORD available = 0;
-                while (WinHttpQueryDataAvailable(request, &available) && available > 0) {
-                    if (body.size() + available > 262144)
-                        break;
-                    std::string chunk((size_t)available, '\0');
-                    DWORD read = 0;
-                    if (!WinHttpReadData(request, &chunk[0], available, &read) || read == 0)
-                        break;
-                    body.append(chunk.data(), (size_t)read);
+    WinHttpSetTimeouts(h.session, 10000, 10000, 10000, 30000);
+    std::wstring current = url;
+    for (int hop = 0; hop < 8; hop++) {
+        std::wstring host, path;
+        INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
+        if (!http_crack_https(current, host, path, port)) {
+            error = "Invalid update URL.";
+            return false;
+        }
+        if (!http_host_allowed(host, api_request)) {
+            error = "Blocked update host.";
+            return false;
+        }
+        h.connect = WinHttpConnect(h.session, host.c_str(), port, 0);
+        if (!h.connect) {
+            error = "Could not connect to the update server.";
+            return false;
+        }
+        h.request = WinHttpOpenRequest(h.connect, L"GET", path.c_str(), nullptr,
+                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                       WINHTTP_FLAG_SECURE);
+        if (!h.request) {
+            error = "Could not create the HTTP request.";
+            return false;
+        }
+        const wchar_t* headers = api_request
+            ? L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
+            : L"Accept: application/octet-stream\r\n";
+        if (!WinHttpSendRequest(h.request, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0,
+                                0) ||
+            !WinHttpReceiveResponse(h.request, nullptr)) {
+            error = "Could not reach the update server.";
+            return false;
+        }
+        DWORD status = 0, status_size = sizeof(status);
+        if (!WinHttpQueryHeaders(h.request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                                 WINHTTP_NO_HEADER_INDEX)) {
+            error = "Could not read the HTTP status.";
+            return false;
+        }
+        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+            std::vector<wchar_t> buffer(2048, L'\0');
+            DWORD size = (DWORD)(buffer.size() * sizeof(wchar_t));
+            if (!WinHttpQueryHeaders(h.request, WINHTTP_QUERY_LOCATION,
+                                     WINHTTP_HEADER_NAME_BY_INDEX, buffer.data(), &size,
+                                     WINHTTP_NO_HEADER_INDEX)) {
+                error = "Update redirect had no Location header.";
+                return false;
+            }
+            buffer.back() = L'\0';
+            std::wstring location = trim_ws(buffer.data());
+            if (location.rfind(L"https://", 0) != 0) {
+                if (!location.empty() && location[0] == L'/') {
+                    location = L"https://" + host + location;
+                } else {
+                    error = "Blocked update redirect.";
+                    return false;
                 }
-                ok = !body.empty();
+            }
+            h.close_request();
+            current = location;
+            continue;
+        }
+        if (status != 200) {
+            error = "Update server returned HTTP " + std::to_string(status) + ".";
+            return false;
+        }
+        return true;
+    }
+    error = "Too many update redirects.";
+    return false;
+}
+
+static bool http_get_text(const std::wstring& url, bool api_request, std::string& body,
+                          size_t max_bytes, std::string& error)
+{
+    body.clear();
+    HttpGetHandles h;
+    if (!http_open_get(url, api_request, h, error))
+        return false;
+    DWORD available = 0;
+    while (WinHttpQueryDataAvailable(h.request, &available) && available > 0) {
+        if (body.size() + available > max_bytes) {
+            error = "Update server response was too large.";
+            return false;
+        }
+        std::string chunk((size_t)available, '\0');
+        DWORD read = 0;
+        if (!WinHttpReadData(h.request, &chunk[0], available, &read) || read == 0)
+            break;
+        body.append(chunk.data(), (size_t)read);
+    }
+    if (body.empty()) {
+        error = "Update server returned an empty response.";
+        return false;
+    }
+    return true;
+}
+
+static bool http_download_file(const std::wstring& url, const std::wstring& path, HWND hwnd,
+                               std::string& error)
+{
+    HttpGetHandles h;
+    if (!http_open_get(url, false, h, error))
+        return false;
+    long long total = -1;
+    DWORD length = 0, length_size = sizeof(length);
+    if (WinHttpQueryHeaders(h.request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &length, &length_size,
+                            WINHTTP_NO_HEADER_INDEX) &&
+        length > 0)
+        total = (long long)length;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = "Could not create the update download file.";
+        return false;
+    }
+    std::vector<char> buffer(64 * 1024);
+    unsigned long long received = 0;
+    int last_percent = -2;
+    if (hwnd)
+        PostMessageW(hwnd, WM_UPDATE_PROGRESS, UPDATE_STAGE_DOWNLOADING,
+                     total > 0 ? 0 : -1);
+    for (;;) {
+        DWORD got = 0;
+        if (!WinHttpReadData(h.request, buffer.data(), (DWORD)buffer.size(), &got)) {
+            error = "The update download was interrupted.";
+            CloseHandle(file);
+            SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+            DeleteFileW(path.c_str());
+            return false;
+        }
+        if (got == 0)
+            break;
+        DWORD offset = 0;
+        while (offset < got) {
+            DWORD written = 0;
+            if (!WriteFile(file, buffer.data() + offset, got - offset, &written, nullptr) ||
+                written == 0) {
+                error = "Could not write the update download.";
+                CloseHandle(file);
+                SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(path.c_str());
+                return false;
+            }
+            offset += written;
+        }
+        received += got;
+        if (total > 0) {
+            int percent = (int)((received * 100ULL) / (unsigned long long)total);
+            if (percent > 100)
+                percent = 100;
+            if (percent != last_percent) {
+                last_percent = percent;
+                if (hwnd)
+                    PostMessageW(hwnd, WM_UPDATE_PROGRESS, UPDATE_STAGE_DOWNLOADING, percent);
             }
         }
-        WinHttpCloseHandle(request);
     }
-    WinHttpCloseHandle(connect);
-    WinHttpCloseHandle(session);
+    FlushFileBuffers(file);
+    CloseHandle(file);
+    if (total > 0 && last_percent != 100 && hwnd)
+        PostMessageW(hwnd, WM_UPDATE_PROGRESS, UPDATE_STAGE_DOWNLOADING, 100);
+    return true;
+}
+
+static bool sha256_file_hex(const std::wstring& path, std::string& hex_lower)
+{
+    hex_lower.clear();
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    bool ok = false;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 && alg) {
+        DWORD object_len = 0, hash_len = 0, cb = 0;
+        if (BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&object_len, sizeof(object_len),
+                              &cb, 0) >= 0 &&
+            BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, (PUCHAR)&hash_len, sizeof(hash_len),
+                              &cb, 0) >= 0 &&
+            object_len > 0 && hash_len > 0) {
+            std::vector<UCHAR> object(object_len);
+            std::vector<UCHAR> digest(hash_len);
+            if (BCryptCreateHash(alg, &hash, object.data(), object_len, nullptr, 0, 0) >= 0 &&
+                hash) {
+                std::vector<UCHAR> buffer(64 * 1024);
+                bool read_ok = true;
+                for (;;) {
+                    DWORD read = 0;
+                    if (!ReadFile(file, buffer.data(), (DWORD)buffer.size(), &read, nullptr)) {
+                        read_ok = false;
+                        break;
+                    }
+                    if (read == 0)
+                        break;
+                    if (BCryptHashData(hash, buffer.data(), read, 0) < 0) {
+                        read_ok = false;
+                        break;
+                    }
+                }
+                if (read_ok &&
+                    BCryptFinishHash(hash, digest.data(), hash_len, 0) >= 0) {
+                    static const char* hex = "0123456789abcdef";
+                    for (UCHAR byte : digest) {
+                        hex_lower.push_back(hex[(byte >> 4) & 0xF]);
+                        hex_lower.push_back(hex[byte & 0xF]);
+                    }
+                    ok = true;
+                }
+                BCryptDestroyHash(hash);
+            }
+        }
+        BCryptCloseAlgorithmProvider(alg, 0);
+    }
+    CloseHandle(file);
     return ok;
 }
 
@@ -2483,13 +2981,16 @@ static DWORD WINAPI update_check_thread(LPVOID param)
     res->ok = false;
     delete job;
 
-    std::string body;
-    if (http_get_latest_release(body)) {
-        std::string version, url;
-        if (parse_latest_release(body, &version, &url)) {
+    std::string body, error;
+    if (http_get_text(L"https://api.github.com/repos/LightSuite/LightAPO/releases/latest", true,
+                      body, 262144, error)) {
+        ReleaseInfo info;
+        if (parse_latest_release_info(body, &info)) {
             res->ok = true;
-            res->latest = version;
-            res->url = url;
+            res->latest = info.version;
+            res->url = info.url;
+            res->setup_url = info.setup_url;
+            res->sha_url = info.sha256_url;
         }
     }
     if (!PostMessageA(hwnd, WM_UPDATE_RESULT, 0, (LPARAM)res))
@@ -2501,10 +3002,26 @@ static void start_update_check(HWND hwnd, bool manual)
 {
     if (lighteq_dev_mode())
         return;
-    if (g_update_checking)
+    if (update_busy())
         return;
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_update_check_count++;
+        g_update_checked = true;
+        g_update_checking = false;
+        g_update_error = false;
+        g_update_error = false;
+        g_update_install_error.clear();
+        set_status(update_available() ? "Update available" : "LightAPO is up to date");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+#endif
+    g_update_stage = UPDATE_STAGE_CHECKING;
     g_update_checking = true;
     g_update_error = false;
+    g_update_install_error.clear();
+    g_update_percent = -1;
     if (manual)
         set_status("Checking for updates...");
     UpdateJob* job = new UpdateJob();
@@ -2514,6 +3031,7 @@ static void start_update_check(HWND hwnd, bool manual)
     if (!thread) {
         delete job;
         g_update_checking = false;
+        g_update_stage = UPDATE_STAGE_IDLE;
         g_update_error = true;
         log_line("update check: could not start worker thread");
         if (manual)
@@ -2532,7 +3050,7 @@ static void notify_update_once(HWND hwnd)
     std::wstring latest_w = utf8_to_wide(g_update_latest);
     if (reg_get_string(L"UpdateNotifiedVersion") == latest_w)
         return;
-    std::string body = "Version " + g_update_latest + " is available. Open More to get it.";
+    std::string body = "Version " + g_update_latest + " is available. Open Settings to download and install it.";
     show_native_notification(hwnd, "LightAPO update available", body.c_str());
     reg_set_string(L"UpdateNotifiedVersion", latest_w);
 }
@@ -2541,7 +3059,7 @@ static void maybe_auto_update_check(HWND hwnd)
 {
     if (lighteq_dev_mode())
         return;
-    if (!g_update_auto || g_update_checking)
+    if (!g_update_auto || update_busy())
         return;
     DWORD now = (DWORD)time(nullptr);
     DWORD last = reg_get_dword(L"UpdateLastCheck", 0);
@@ -2553,15 +3071,194 @@ static void maybe_auto_update_check(HWND hwnd)
     start_update_check(hwnd, false);
 }
 
+static std::wstring create_update_temp_dir()
+{
+    wchar_t temp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, temp);
+    if (n == 0 || n >= MAX_PATH)
+        return std::wstring();
+    for (int attempt = 0; attempt < 16; attempt++) {
+        wchar_t name[100];
+        swprintf_s(name, L"LightAPO-update-%lu-%llu-%d", GetCurrentProcessId(),
+                   (unsigned long long)GetTickCount64(), attempt);
+        std::wstring dir = std::wstring(temp) + name;
+        if (CreateDirectoryW(dir.c_str(), nullptr))
+            return dir;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+            return std::wstring();
+    }
+    return std::wstring();
+}
+
+static void remove_update_temp(const std::wstring& dir, const std::wstring& file)
+{
+    if (!file.empty()) {
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(file.c_str());
+    }
+    if (!dir.empty())
+        RemoveDirectoryW(dir.c_str());
+}
+
+static bool launch_downloaded_setup(const std::wstring& file, DWORD* exit_code,
+                                    std::string& error)
+{
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpFile = file.c_str();
+    sei.lpParameters = L"--quiet --relaunch --self-delete";
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei)) {
+        error = "Could not start the downloaded installer.";
+        return false;
+    }
+    if (sei.hProcess) {
+        WaitForSingleObject(sei.hProcess, INFINITE);
+        DWORD code = 1;
+        if (!GetExitCodeProcess(sei.hProcess, &code))
+            code = 1;
+        CloseHandle(sei.hProcess);
+        *exit_code = code;
+    }
+    return true;
+}
+
+static DWORD WINAPI update_install_thread(LPVOID param)
+{
+    UpdateInstallJob* job = (UpdateInstallJob*)param;
+    HWND hwnd = job->hwnd;
+    UpdateInstallResult* res = new UpdateInstallResult();
+    res->ok = false;
+    res->canceled = false;
+    std::string version = job->version;
+    std::string setup_url = job->setup_url;
+    std::string sha_url = job->sha_url;
+    delete job;
+
+    std::wstring dir, file;
+    auto fail = [&](const std::string& message) {
+        res->ok = false;
+        res->message = message;
+        remove_update_temp(dir, file);
+        if (!PostMessageA(hwnd, WM_UPDATE_INSTALL_RESULT, 0, (LPARAM)res))
+            delete res;
+        return 0;
+    };
+
+    if (lighteq_dev_mode())
+        return fail("Updates are disabled in DEV builds.");
+    if (!is_allowed_release_asset_url(setup_url, version, "LightAPO-Setup.exe") ||
+        !is_allowed_release_asset_url(sha_url, version, "LightAPO-Setup.exe.sha256"))
+        return fail("Invalid update URL.");
+    dir = create_update_temp_dir();
+    if (dir.empty())
+        return fail("Could not create a temporary folder for the update.");
+    file = dir + L"\\LightAPO-Setup.exe";
+
+    if (hwnd)
+        PostMessageW(hwnd, WM_UPDATE_PROGRESS, UPDATE_STAGE_DOWNLOADING, 0);
+    std::string error;
+    if (!http_download_file(utf8_to_wide(setup_url), file, hwnd, error))
+        return fail(error.empty() ? "The update download failed." : error);
+
+    if (hwnd)
+        PostMessageW(hwnd, WM_UPDATE_PROGRESS, UPDATE_STAGE_VERIFYING, -1);
+    std::string sidecar;
+    if (!http_get_text(utf8_to_wide(sha_url), false, sidecar, 4096, error))
+        return fail("Could not verify the update (SHA-256 sidecar missing).");
+    std::string expected;
+    if (!parse_sha256_sidecar(sidecar, &expected))
+        return fail("Could not verify the update (invalid SHA-256 sidecar).");
+    std::string actual;
+    if (!sha256_file_hex(file, actual))
+        return fail("Could not verify the update (hashing failed).");
+    if (_stricmp(actual.c_str(), expected.c_str()) != 0)
+        return fail("Update download failed verification (SHA-256 mismatch).");
+
+    if (hwnd)
+        PostMessageW(hwnd, WM_UPDATE_PROGRESS, UPDATE_STAGE_INSTALLING, -1);
+    DWORD exit_code = 1;
+    if (!launch_downloaded_setup(file, &exit_code, error)) {
+        remove_update_temp(dir, file);
+        return fail(error);
+    }
+    // Setup deletes itself (--self-delete); clean up if it somehow survived or the
+    // application is still alive after a failed/cancelled install.
+    remove_update_temp(dir, file);
+    if (exit_code == 0) {
+        res->ok = true;
+        res->message = "Update installed. Restart LightAPO to use the new version.";
+    } else if (exit_code == 2) {
+        res->canceled = true;
+        res->message = "Elevation was canceled.";
+    } else {
+        res->message = "The installer failed (exit code " + std::to_string(exit_code) + ").";
+    }
+    if (!PostMessageA(hwnd, WM_UPDATE_INSTALL_RESULT, 0, (LPARAM)res))
+        delete res;
+    return 0;
+}
+
+static void start_update_install(HWND hwnd)
+{
+    if (lighteq_dev_mode())
+        return;
+    if (update_busy())
+        return;
+    if (!update_available() || !update_has_valid_assets()) {
+        start_update_check(hwnd, true);
+        return;
+    }
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_update_install_count++;
+        g_update_stage = UPDATE_STAGE_INSTALLING;
+        g_update_percent = -1;
+        g_update_install_error.clear();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+#endif
+    g_update_stage = UPDATE_STAGE_DOWNLOADING;
+    g_update_percent = 0;
+    g_update_error = false;
+    g_update_install_error.clear();
+    g_update_pending_install = false;
+    UpdateInstallJob* job = new UpdateInstallJob();
+    job->hwnd = hwnd;
+    job->version = g_update_latest;
+    job->setup_url = g_update_setup_url;
+    job->sha_url = g_update_sha_url;
+    HANDLE thread = CreateThread(nullptr, 0, update_install_thread, job, 0, nullptr);
+    if (!thread) {
+        delete job;
+        g_update_stage = UPDATE_STAGE_IDLE;
+        g_update_install_error = "Could not start the update worker.";
+        log_line("update install: could not start worker thread");
+        if (g_view == 1)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    CloseHandle(thread);
+    if (g_view == 1)
+        InvalidateRect(hwnd, nullptr, FALSE);
+}
+
 static void handle_update_result(HWND hwnd, UpdateResult* res)
 {
     g_update_checking = false;
+    g_update_stage = UPDATE_STAGE_IDLE;
+    g_update_percent = -1;
     g_update_checked = true;
     if (res->ok) {
         g_update_error = false;
+        g_update_install_error.clear();
         reg_set_dword(L"UpdateLastCheck", (DWORD)time(nullptr));
         g_update_latest = res->latest;
         g_update_url = res->url;
+        g_update_setup_url = res->setup_url;
+        g_update_sha_url = res->sha_url;
         reg_set_string(L"UpdateLatestVersion", utf8_to_wide(g_update_latest));
         reg_set_string(L"UpdateLatestUrl", utf8_to_wide(g_update_url));
         log_line("update check ok (%s): latest=%s current=" LIGHTAPO_VERSION_ANSI,
@@ -2570,14 +3267,36 @@ static void handle_update_result(HWND hwnd, UpdateResult* res)
             notify_update_once(hwnd);
             if (res->manual)
                 set_status("Update available");
+            if (g_update_pending_install && update_has_valid_assets()) {
+                start_update_install(hwnd);
+            }
         } else if (res->manual) {
             set_status("LightAPO is up to date");
         }
     } else {
         g_update_error = true;
+        g_update_pending_install = false;
         log_line("update check failed (%s)", res->manual ? "manual" : "auto");
         if (res->manual)
             set_status("Could not check for updates");
+    }
+    if (g_view == 1)
+        InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void handle_update_install_result(HWND hwnd, UpdateInstallResult* res)
+{
+    g_update_stage = UPDATE_STAGE_IDLE;
+    g_update_percent = -1;
+    if (res->ok) {
+        g_update_install_error.clear();
+        g_update_error = false;
+        g_update_checked = true;
+        set_status("Update installed");
+    } else {
+        g_update_install_error = res->message.empty() ? "The update failed." : res->message;
+        log_line("update install failed: %s", g_update_install_error.c_str());
+        set_status(res->canceled ? "Update canceled" : "Update failed");
     }
     if (g_view == 1)
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -2589,6 +3308,210 @@ static void open_update_url()
         return;
     std::wstring url = utf8_to_wide(g_update_url);
     ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+#ifdef LIGHTAPO_TEST_RENDER
+static bool g_fake_readiness_enabled = false;
+static ReadinessState g_fake_readiness;
+static int g_test_repair_launches = 0;
+#endif
+
+static const wchar_t* kApoClsidW = L"{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}";
+static const wchar_t* kEfxValueNameW = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
+
+static bool reg_read_sz(HKEY root, const wchar_t* subkey, const wchar_t* name,
+                        std::wstring& out)
+{
+    out.clear();
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+        return false;
+    DWORD type = 0, bytes = 0;
+    if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &bytes) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ) && bytes >= sizeof(wchar_t)) {
+        std::wstring value(bytes / sizeof(wchar_t), L'\0');
+        if (RegQueryValueExW(key, name, nullptr, &type, (BYTE*)&value[0], &bytes) ==
+            ERROR_SUCCESS) {
+            while (!value.empty() && value.back() == L'\0')
+                value.pop_back();
+            out = value;
+        }
+    }
+    RegCloseKey(key);
+    return !out.empty();
+}
+
+static ReadinessState collect_readiness_state()
+{
+    ReadinessState s;
+    std::wstring install_location, version;
+    reg_read_sz(HKEY_LOCAL_MACHINE,
+                L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO",
+                L"InstallLocation", install_location);
+    reg_read_sz(HKEY_LOCAL_MACHINE,
+                L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO",
+                L"DisplayVersion", version);
+    s.installed_version = wide_to_utf8(version);
+    while (!install_location.empty() &&
+           (install_location.back() == L'\\' || install_location.back() == L'/'))
+        install_location.pop_back();
+    if (!install_location.empty()) {
+        std::wstring exe = install_location + L"\\LightAPO.exe";
+        s.installed = GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+
+    std::wstring dll_path;
+    const std::wstring clsid = kApoClsidW;
+    if (reg_read_sz(HKEY_LOCAL_MACHINE,
+                    (L"SOFTWARE\\Classes\\CLSID\\" + clsid + L"\\InprocServer32").c_str(),
+                    nullptr, dll_path)) {
+        s.apo_dll_exists = GetFileAttributesW(dll_path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+    HKEY apo_key = nullptr;
+    const std::wstring apo_path =
+        L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\" + clsid;
+    s.apo_registered =
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, apo_path.c_str(), 0, KEY_READ, &apo_key) ==
+        ERROR_SUCCESS;
+    if (apo_key)
+        RegCloseKey(apo_key);
+
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (scm) {
+        SC_HANDLE svc = OpenServiceW(scm, L"Audiosrv", SERVICE_QUERY_STATUS);
+        if (svc) {
+            s.audio_service_exists = true;
+            SERVICE_STATUS status = {};
+            if (QueryServiceStatus(svc, &status) &&
+                status.dwCurrentState == SERVICE_RUNNING)
+                s.audio_service_running = true;
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+
+    const wchar_t* render_root =
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
+    HKEY root = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, render_root, 0, KEY_READ | KEY_WOW64_64KEY, &root) ==
+        ERROR_SUCCESS) {
+        for (DWORD index = 0;; index++) {
+            wchar_t guid[128] = {};
+            DWORD len = 128;
+            if (RegEnumKeyExW(root, index, guid, &len, nullptr, nullptr, nullptr, nullptr) !=
+                ERROR_SUCCESS)
+                break;
+            std::wstring base = std::wstring(render_root) + L"\\" + guid;
+            HKEY ep = nullptr;
+            bool active = false;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, base.c_str(), 0,
+                              KEY_READ | KEY_WOW64_64KEY, &ep) == ERROR_SUCCESS) {
+                DWORD state = 0, size = sizeof(state), type = 0;
+                active = RegQueryValueExW(ep, L"DeviceState", nullptr, &type, (BYTE*)&state,
+                                          &size) == ERROR_SUCCESS &&
+                         type == REG_DWORD && state == 1;
+                RegCloseKey(ep);
+            }
+            if (!active)
+                continue;
+            s.active_render_devices++;
+            std::wstring efx;
+            if (reg_read_sz(HKEY_LOCAL_MACHINE, (base + L"\\FxProperties").c_str(),
+                            kEfxValueNameW, efx) &&
+                _wcsicmp(efx.c_str(), kApoClsidW) == 0)
+                s.active_render_devices_with_apo++;
+        }
+        RegCloseKey(root);
+    }
+    return s;
+}
+
+static void refresh_readiness()
+{
+    g_readiness_valid = false;
+}
+
+static ReadinessState readiness_snapshot()
+{
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_fake_readiness_enabled)
+        return g_fake_readiness;
+#endif
+    if (!g_readiness_valid) {
+        g_cached_readiness = collect_readiness_state();
+        g_readiness_valid = true;
+    }
+    return g_cached_readiness;
+}
+
+static bool repair_installation(HWND hwnd)
+{
+    if (lighteq_dev_mode()) {
+        set_status("Repair is disabled in DEV builds");
+        return false;
+    }
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_repair_launches++;
+        set_status("Repair started");
+        if (hwnd)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        return true;
+    }
+#endif
+    std::wstring uninstaller;
+    std::wstring install_location;
+    if (reg_read_sz(HKEY_LOCAL_MACHINE,
+                    L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO",
+                    L"InstallLocation", install_location) &&
+        !install_location.empty()) {
+        while (!install_location.empty() &&
+               (install_location.back() == L'\\' || install_location.back() == L'/'))
+            install_location.pop_back();
+        uninstaller = install_location + L"\\Uninstall.exe";
+    } else {
+        wchar_t program_files[MAX_PATH] = {};
+        DWORD n = GetEnvironmentVariableW(L"ProgramFiles", program_files, MAX_PATH);
+        if (n > 0 && n < MAX_PATH)
+            uninstaller = std::wstring(program_files) + L"\\LightAPO\\Uninstall.exe";
+    }
+    if (uninstaller.empty() ||
+        GetFileAttributesW(uninstaller.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        set_status("Reinstall LightAPO Setup to repair");
+        if (hwnd)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        return false;
+    }
+    if (run_repair_task(uninstaller)) {
+        log_line("repair installation started");
+        set_status("Repairing installation...");
+        if (hwnd)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        return true;
+    }
+    // Fallback only when the one-time elevated repair task is missing/invalid.
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"runas";
+    sei.lpFile = uninstaller.c_str();
+    sei.lpParameters = L"--quiet --relaunch";
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei)) {
+        DWORD err = GetLastError();
+        set_status(err == ERROR_CANCELLED ? "Repair canceled"
+                                          : "Repair requires administrator permission");
+        if (hwnd)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        return false;
+    }
+    if (sei.hProcess)
+        CloseHandle(sei.hProcess);
+    log_line("repair installation started");
+    set_status("Repairing installation...");
+    if (hwnd)
+        InvalidateRect(hwnd, nullptr, FALSE);
+    return true;
 }
 
 static DiagnosticsSnapshot collect_diagnostics_snapshot()
@@ -3116,6 +4039,7 @@ static void tray_open_settings(HWND hwnd)
     g_view = 1;
     reset_page_interaction();
     refresh_settings_cache();
+    refresh_readiness();
     maybe_auto_update_check(hwnd);
     set_status("");
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -4061,23 +4985,30 @@ static void paint_settings(HDC dc)
 {
     paint_page_header(dc, "Settings", "App preferences, updates and diagnostics.");
 
-    // Audio driver info card with shortcuts to the Realtek pages.
-    draw_card_rect(dc, kCardX, kDriverCardY, kCardW, kDriverCardH);
-    draw_text(dc, "Audio driver", 44, kDriverCardY + 8, 300, 16,
+    // System readiness card with Realtek shortcuts and a one-click repair path.
+    ReadinessState ready = readiness_snapshot();
+    bool ready_ok = readiness_all_ok(ready);
+    draw_card_rect(dc, kCardX, kReadyCardY, kCardW, kReadyCardH);
+    draw_text(dc, "System readiness", 44, kReadyCardY + 8, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    if (g_realtek_detected) {
-        draw_text(dc, g_driver_name, 44, kDriverCardY + 24, 548, 22,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
-        draw_text(dc, "Version " + g_driver_version, 44, kDriverCardY + 48, 548, 16,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    } else {
-        draw_text(dc, "No Realtek audio driver detected", 44, kDriverCardY + 30, 548, 22,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
-    }
+    draw_text(dc, readiness_summary_line(ready), 44, kReadyCardY + 26, 532, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+              ready_ok ? g_theme.green : g_theme.red);
+    draw_text(dc, readiness_detail_line(ready), 44, kReadyCardY + 52, 532, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
+              g_theme.text2);
+    std::string driver_line = g_realtek_detected
+        ? ("Realtek: " + g_driver_name + " " + g_driver_version)
+        : std::string("Realtek audio driver not detected");
+    draw_text(dc, driver_line, 44, kReadyCardY + 72, 532, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
+              g_theme.text2);
     draw_plain_button(dc, kMicNavL, kMicNavT, kMicNavR, kMicNavB, "Microphone",
                       g_mic_nav_hover, g_mic_nav_pressed, false);
     draw_plain_button(dc, kConnNavL, kConnNavT, kConnNavR, kConnNavB, "Connectors",
                       g_conn_nav_hover, g_conn_nav_pressed, false);
+    draw_plain_button(dc, kRepairBtnL, kRepairBtnT, kRepairBtnR, kRepairBtnB, "Repair",
+                      g_repair_btn_hover, g_repair_btn_pressed, lighteq_dev_mode());
 
     draw_card_rect(dc, kCardX, kSetCardY, kCardW, kSetCardH);
     for (int i = 0; i < kSetRowCount; i++) {
@@ -4094,12 +5025,12 @@ static void paint_settings(HDC dc)
         const char* desc = kSettingDescs[i];
         if (disabled)
             desc = "Realtek audio driver not detected.";
-        draw_text(dc, kSettingLabels[i], 44, ry + 7, 800, 20,
+        draw_text(dc, kSettingLabels[i], 44, ry + 5, 800, 18,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
-        draw_text(dc, desc, 44, ry + 27, 800, 18,
+        draw_text(dc, desc, 44, ry + 24, 800, 16,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
-        draw_switch(dc, 880, ry + 18, on, disabled);
+        draw_switch(dc, 880, ry + 13, on, disabled);
 
         if (i < kSetRowCount - 1) {
             fill_round(dc, 44, (float)(ry + kSetRowH - 1), 920, (float)(ry + kSetRowH),
@@ -4143,19 +5074,45 @@ static void paint_settings(HDC dc)
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     bool available = update_available();
-    bool checking = g_update_checking;
+    int stage = g_update_stage;
     std::string status_line;
     std::string hint_line;
     COLORREF status_color = g_theme.text;
-    if (available) {
-        status_line = "Update available: v" + g_update_latest;
+    if (lighteq_dev_mode()) {
+        status_line = "DEV build";
+        status_color = g_theme.text2;
+        hint_line = "Network checks, downloads and installs are disabled in DEV builds.";
+    } else if (stage == UPDATE_STAGE_DOWNLOADING) {
+        status_line = "Downloading update...";
+        if (g_update_percent >= 0)
+            status_line += " " + std::to_string(g_update_percent) + "%";
         status_color = g_theme.accent;
         hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
-                    ". Open the release page to download and install the new version.";
-    } else if (checking) {
+                    ". Downloading the setup from GitHub Releases.";
+    } else if (stage == UPDATE_STAGE_VERIFYING) {
+        status_line = "Verifying download...";
+        status_color = g_theme.accent;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Checking the SHA-256 checksum before running the installer.";
+    } else if (stage == UPDATE_STAGE_INSTALLING) {
+        status_line = "Installing update...";
+        status_color = g_theme.accent;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". The installer asks for administrator permission once.";
+    } else if (stage == UPDATE_STAGE_CHECKING || g_update_checking) {
         status_line = "Checking for updates...";
         status_color = g_theme.text2;
         hint_line = "Installed v" LIGHTAPO_VERSION_ANSI ". Contacting GitHub Releases.";
+    } else if (!g_update_install_error.empty()) {
+        status_line = g_update_install_error;
+        status_color = g_theme.red;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Click the button to retry the update.";
+    } else if (available) {
+        status_line = "Update available: v" + g_update_latest;
+        status_color = g_theme.accent;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Downloads the setup, verifies SHA-256, then installs it.";
     } else if (g_update_error) {
         status_line = "Could not check for updates";
         status_color = g_theme.text2;
@@ -4178,9 +5135,32 @@ static void paint_settings(HDC dc)
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
 
-    const char* btn_label = available ? "Update now" : (checking ? "Checking..." : "Check now");
+    if (stage == UPDATE_STAGE_DOWNLOADING && g_update_percent >= 0) {
+        fill_round(dc, (float)kUpdateProgressL, (float)kUpdateProgressT,
+                   (float)kUpdateProgressR, (float)kUpdateProgressB, 3, g_theme.track);
+        float frac = (float)g_update_percent / 100.0f;
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
+        if (frac > 0.02f) {
+            fill_round(dc, (float)kUpdateProgressL, (float)kUpdateProgressT,
+                       kUpdateProgressL + frac * (kUpdateProgressR - kUpdateProgressL),
+                       (float)kUpdateProgressB, 3, g_theme.accent);
+        }
+    }
+
+    const char* btn_label = "Check now";
+    if (stage == UPDATE_STAGE_CHECKING || g_update_checking)
+        btn_label = "Checking...";
+    else if (stage == UPDATE_STAGE_DOWNLOADING)
+        btn_label = "Downloading...";
+    else if (stage == UPDATE_STAGE_VERIFYING)
+        btn_label = "Verifying...";
+    else if (stage == UPDATE_STAGE_INSTALLING)
+        btn_label = "Installing...";
+    else if (available)
+        btn_label = "Download & Install";
     draw_plain_button(dc, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, btn_label,
-                      g_update_btn_hover, g_update_btn_pressed, checking);
+                      g_update_btn_hover, g_update_btn_pressed, update_button_disabled());
     draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
                       g_diag_btn_hover, g_diag_btn_pressed, false);
 }
@@ -4189,11 +5169,11 @@ static void paint_microphone(HDC dc)
 {
     paint_page_header(dc, "Microphone");
     if (!g_mic_available) {
-        draw_card_rect(dc, kCardX, kDriverCardY, kCardW, 180);
-        draw_text(dc, "No Realtek microphone detected", 44, kDriverCardY + 30, 840, 24,
+        draw_card_rect(dc, kCardX, kReadyCardY, kCardW, 180);
+        draw_text(dc, "No Realtek microphone detected", 44, kReadyCardY + 30, 840, 24,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
         draw_text(dc, "A compatible Realtek audio driver is required.", 44,
-                  kDriverCardY + 60, 840, 18,
+                  kReadyCardY + 60, 840, 18,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
         return;
     }
@@ -6153,6 +7133,30 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case WM_UPDATE_PROGRESS: {
+        int stage = (int)wp;
+        if (stage >= UPDATE_STAGE_IDLE && stage <= UPDATE_STAGE_INSTALLING &&
+            g_update_stage != UPDATE_STAGE_IDLE) {
+            g_update_stage = stage;
+            g_update_percent = (int)lp;
+            if (stage == UPDATE_STAGE_DOWNLOADING || stage == UPDATE_STAGE_VERIFYING ||
+                stage == UPDATE_STAGE_INSTALLING)
+                g_update_install_error.clear();
+            if (g_view == 1)
+                InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+
+    case WM_UPDATE_INSTALL_RESULT: {
+        UpdateInstallResult* res = (UpdateInstallResult*)lp;
+        if (res) {
+            handle_update_install_result(hwnd, res);
+            delete res;
+        }
+        return 0;
+    }
+
     case WM_SHOW_EXISTING:
         tray_show_window(hwnd);
         return 0;
@@ -6255,7 +7259,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_conn_nav_hover = true;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
-                } else if (point_in_update_button(x, y) && !g_update_checking) {
+                } else if (point_in_repair_button(x, y) && !lighteq_dev_mode()) {
+                    g_repair_btn_pressed = true;
+                    g_repair_btn_hover = true;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (point_in_update_button(x, y) && !update_button_disabled()) {
                     g_update_btn_pressed = true;
                     g_update_btn_hover = true;
                     SetCapture(hwnd);
@@ -6335,9 +7344,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         changed = true;
                     }
                 } else if (g_update_btn_pressed) {
-                    bool over = point_in_update_button(x, y);
+                    bool over = point_in_update_button(x, y) && !update_button_disabled();
                     if (over != g_update_btn_hover) {
                         g_update_btn_hover = over;
+                        changed = true;
+                    }
+                } else if (g_repair_btn_pressed) {
+                    bool over = point_in_repair_button(x, y) && !lighteq_dev_mode();
+                    if (over != g_repair_btn_hover) {
+                        g_repair_btn_hover = over;
                         changed = true;
                     }
                 } else if (g_diag_btn_pressed) {
@@ -6363,15 +7378,17 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 } else {
                     bool bh = point_in_back(x, y);
                     int hr = setting_row_at(x, y);
-                    bool uh = point_in_update_button(x, y) && !g_update_checking;
+                    bool uh = point_in_update_button(x, y) && !update_button_disabled();
+                    bool rh = point_in_repair_button(x, y) && !lighteq_dev_mode();
                     bool dh = point_in_diag_button(x, y);
                     int sh = scope_segment_at(x, y);
                     if (bh != g_back_hover || hr != g_hover_setting || uh != g_update_btn_hover ||
-                        dh != g_diag_btn_hover || sh != g_scope_hover ||
-                        mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
+                        rh != g_repair_btn_hover || dh != g_diag_btn_hover ||
+                        sh != g_scope_hover || mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
                         g_back_hover = bh;
                         g_hover_setting = hr;
                         g_update_btn_hover = uh;
+                        g_repair_btn_hover = rh;
                         g_diag_btn_hover = dh;
                         g_scope_hover = sh;
                         g_mic_nav_hover = mh;
@@ -6486,6 +7503,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_hover_setting = -1;
         g_update_btn_hover = false;
         g_update_btn_pressed = false;
+        g_repair_btn_hover = false;
+        g_repair_btn_pressed = false;
         g_diag_btn_hover = false;
         g_diag_btn_pressed = false;
         g_scope_hover = -1;
@@ -6512,8 +7531,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (click) {
                     if (g_view == 1)
                         g_view = 0;
-                    else
+                    else {
                         g_view = 1;
+                        refresh_settings_cache();
+                        refresh_readiness();
+                    }
                     reset_page_interaction();
                     g_hover_setting = -1;
                     g_pressed_setting = -1;
@@ -6559,15 +7581,29 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 if (g_update_btn_pressed) {
                     g_update_btn_pressed = false;
-                    bool click = point_in_update_button(x, y) && !g_update_checking;
+                    bool click = point_in_update_button(x, y) && !update_button_disabled();
                     if (GetCapture() == hwnd)
                         ReleaseCapture();
                     if (click) {
-                        if (update_available())
-                            open_update_url();
-                        else
+                        if (update_available() && update_has_valid_assets())
+                            start_update_install(hwnd);
+                        else if (update_available()) {
+                            g_update_pending_install = true;
                             start_update_check(hwnd, true);
+                        } else {
+                            start_update_check(hwnd, true);
+                        }
                     }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_repair_btn_pressed) {
+                    g_repair_btn_pressed = false;
+                    bool click = point_in_repair_button(x, y) && !lighteq_dev_mode();
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click)
+                        repair_installation(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
@@ -6755,9 +7791,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_settings_hover = false;
                 g_update_btn_hover = false;
                 g_update_btn_pressed = false;
+                g_repair_btn_hover = false;
+                g_repair_btn_pressed = false;
                 g_diag_btn_hover = false;
                 g_diag_btn_pressed = false;
                 refresh_settings_cache();
+                refresh_readiness();
                 maybe_auto_update_check(hwnd);
                 set_status("");
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -6884,10 +7923,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE && g_view != 0) {
-            if (g_view == 2 || g_view == 3)
+            if (g_view == 2 || g_view == 3) {
                 g_view = 1;
-            else
+                refresh_readiness();
+            } else {
                 g_view = 0;
+            }
             reset_page_interaction();
             g_hover_setting = -1;
             g_pressed_setting = -1;
@@ -7298,6 +8339,32 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
                     L"Aborting instead of touching the installed app's data.",
                     L"LightAPO DEV", MB_ICONERROR | MB_OK);
         return 1;
+    }
+
+    // Elevated MPO task action: fixed, validated arguments only; never opens UI.
+    {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        bool mpo_request = argc >= 2 && argv && _wcsicmp(argv[1], L"--mpo-apply") == 0;
+        if (mpo_request) {
+            bool valid = false;
+            bool disable = false;
+            if (argc == 3) {
+                if (_wcsicmp(argv[2], L"disable") == 0) {
+                    valid = true;
+                    disable = true;
+                } else if (_wcsicmp(argv[2], L"restore") == 0) {
+                    valid = true;
+                }
+            }
+            if (argv)
+                LocalFree(argv);
+            if (dev_mode || !valid)
+                return 1;
+            return apply_mpo_registry_direct(disable) ? 0 : 1;
+        }
+        if (argv)
+            LocalFree(argv);
     }
 
     SetCurrentProcessExplicitAppUserModelID(lighteq_aumid());

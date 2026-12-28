@@ -40,6 +40,15 @@ try {
     Check (Test-GuidText "{72D75DD8-0525-4776-9C46-BE8567140FF2}") "valid output endpoint guid is accepted"
     Check (-not (Test-GuidText "not-a-guid")) "invalid output endpoint guid is rejected"
     Check (-not (Test-GuidText "{72D75DD8-0525-4776-9C46-BE8567140FF2};calc")) "trailing text in endpoint guid is rejected"
+    $installText = Get-Content $script -Raw
+    Check ($installText -match 'Register-ScheduledTask' -and
+           $installText -match '--mpo-apply disable' -and
+           $installText -match '--mpo-apply restore' -and
+           $installText -match 'SetSecurityDescriptor') "MPO tasks use fixed exe with validated arguments and user-run ACL"
+    Check ($installText -match 'CommonDesktopDirectory' -and
+           $installText -match 'CommonPrograms' -and
+           $installText -match 'LightEQ\.lnk') "all-users shortcuts and legacy cleanup are present"
+    Check ($installText -match 'Set-RegistryValue "SOFTWARE\\LightAPO" "InstallLocation"') "install.ps1 records InstallLocation"
 } finally {
     & cmd /c rmdir "$legacy\profiles" | Out-Null
     & cmd /c rmdir "$legacy\history\Jazz" | Out-Null

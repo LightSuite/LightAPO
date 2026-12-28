@@ -100,6 +100,25 @@ function Run([string]$exe, [string[]]$argList, [string]$wd = $Build) {
     if ($p.ExitCode -ne 0) { throw "$exe failed with exit code $($p.ExitCode)" }
 }
 
+function Assert-StaticRuntime([string[]]$paths) {
+    $forbidden = '^(api-ms-win-crt-|vcruntime|msvcp|msvcr|ucrtbase|libwinpthread|libgcc|libstdc\+\+)'
+    foreach ($p in $paths) {
+        if (-not (Test-Path $p)) { continue }
+        $out = & dumpbin.exe /nologo /dependents $p 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "dumpbin failed for $p" }
+        foreach ($line in ($out -split "`r?`n")) {
+            $t = $line.Trim()
+            if ($t -match '(?i)^([\w\.\-\+]+\.dll)$') {
+                $dll = $Matches[1]
+                if ($dll -match $forbidden) {
+                    throw "non-static runtime import ${dll} in $p"
+                }
+            }
+        }
+    }
+    Write-Host 'STATIC_RUNTIME_OK'
+}
+
 $inc = @((('/I' + (Join-Path $Root 'src\common'))), ('/I' + (Join-Path $Root 'src\gui')), ('/I' + (Join-Path $Root 'src\apo')))
 $guiFlags = @('/nologo', '/O2', '/Zi', '/FS', '/EHsc', '/W3', '/MT', '/D_CRT_SECURE_NO_WARNINGS') + $inc
 $renderFlags = @('/nologo', '/O2', '/Zi', '/FS', '/EHsc', '/W3', '/std:c++17', '/MT', '/D_CRT_SECURE_NO_WARNINGS',
@@ -109,7 +128,7 @@ $dllFlags = @('/nologo', '/O2', '/Zi', '/FS', '/EHsc', '/W3', '/MT', '/D_CRT_SEC
 
 function Build-ResourcesIfNeeded() {
     $res = Join-Path $Build 'LightAPO.res'
-    $inputs = @('resources\LightAPO.rc', 'resources\lightapo.ico', 'src\common\app_version.h')
+    $inputs = @('resources\LightAPO.rc', 'resources\LightAPO.manifest', 'resources\lightapo.ico', 'src\common\app_version.h')
     $stale = -not (Test-Path $res)
     if (-not $stale) {
         $t = (Get-Item $res).LastWriteTime
@@ -148,31 +167,28 @@ if ($Mode -ne 'setup') {
     # set); both use the same object name only if flags match. Keep one object
     # per (file, flags) by suffixing GUI/config-format conflicts.
     $guiObjs = Compile-Objects $guiFiles $guiFlags 'gui'
-}
 
-if ($Mode -eq 'setup') {
-    # handled below
-} elseif ($Mode -eq 'skip-tests') {
-    # DEV copy after GUI link
-    $guiExe = Join-Path $Build 'LightAPO.exe'
-    try { Copy-Item -LiteralPath $guiExe -Destination (Join-Path $Build 'LightAPO-DEV.exe') -Force -ErrorAction Stop }
-    catch { Write-Host 'WARNING: could not refresh build\LightAPO-DEV.exe (locked by a running DEV instance?)' }
-    Write-Host 'BUILD_OK'
-    exit 0
-}
-
-if ($Mode -ne 'setup') {
     $guiExe = Join-Path $Build 'LightAPO.exe'
     if (Test-Link $guiExe ($guiObjs + @($res))) {
         Write-Host '  LINK build\LightAPO.exe'
         Run 'link.exe' (@('/nologo', ('/OUT:' + $guiExe), '/SUBSYSTEM:WINDOWS', '/MACHINE:X64') + $guiObjs + @($res, 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib',
             'oleaut32.lib', 'uuid.lib', 'propsys.lib', 'shell32.lib', 'advapi32.lib', 'mfplat.lib',
-            'mfreadwrite.lib', 'mf.lib', 'mfuuid.lib', 'winmm.lib', 'winhttp.lib', 'dwrite.lib',
-            'mmdevapi.lib'))
+            'mfreadwrite.lib', 'mf.lib', 'mfuuid.lib', 'winmm.lib', 'winhttp.lib', 'bcrypt.lib',
+            'taskschd.lib', 'dwrite.lib', 'mmdevapi.lib'))
     }
     try { Copy-Item -LiteralPath $guiExe -Destination (Join-Path $Build 'LightAPO-DEV.exe') -Force -ErrorAction Stop }
     catch { Write-Host 'WARNING: could not refresh build\LightAPO-DEV.exe (locked by a running DEV instance?)' }
+}
 
+if ($Mode -eq 'setup') {
+    # handled below
+} elseif ($Mode -eq 'skip-tests') {
+    Assert-StaticRuntime @((Join-Path $Build 'LightAPO.exe'), (Join-Path $Build 'LightAPO.dll'))
+    Write-Host 'BUILD_OK'
+    exit 0
+}
+
+if ($Mode -ne 'setup') {
     # test_engine (same objects as dll but without /DLIGHTAPO_APO_BUILD for
     # config_format: build a dedicated object set to keep flags exact).
     $teFiles = @('src\tests\test_engine.cpp', 'src\apo\apo_engine.cpp', 'src\apo\limiter.cpp',
@@ -210,8 +226,8 @@ if ($Mode -ne 'setup') {
         Run 'link.exe' (@('/nologo', ('/OUT:' + $trExe), '/SUBSYSTEM:CONSOLE', '/MACHINE:X64') + $trObjs + @(
             $res, 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'ole32.lib', 'oleaut32.lib', 'uuid.lib',
             'propsys.lib', 'shell32.lib', 'advapi32.lib', 'mfplat.lib', 'mfreadwrite.lib', 'mf.lib',
-            'mfuuid.lib', 'winmm.lib', 'winhttp.lib', 'dwrite.lib', 'mmdevapi.lib', 'gdiplus.lib',
-            'version.lib'))
+            'mfuuid.lib', 'winmm.lib', 'winhttp.lib', 'bcrypt.lib', 'taskschd.lib', 'dwrite.lib',
+            'mmdevapi.lib', 'gdiplus.lib', 'version.lib'))
     }
 }
 
@@ -219,8 +235,8 @@ if ($Mode -ne 'setup') {
 if ($Mode -eq 'full' -or $Mode -eq 'setup') {
     $sres = Join-Path $Build 'LightAPO-Setup.res'
     $sresInputs = @('src\setup\setup.rc', 'src\setup\setup.manifest', 'src\common\app_version.h',
-        'resources\lightapo.ico', 'resources\default_config.txt', (Join-Path $Build 'LightAPO.exe'),
-        (Join-Path $Build 'LightAPO.dll'))
+        'resources\lightapo.ico', 'resources\default_config.txt', 'scripts\install.ps1',
+        'scripts\uninstall.ps1', (Join-Path $Build 'LightAPO.exe'), (Join-Path $Build 'LightAPO.dll'))
     $stale = -not (Test-Path $sres)
     if (-not $stale) {
         $t = (Get-Item $sres).LastWriteTime
@@ -241,4 +257,7 @@ if ($Mode -eq 'full' -or $Mode -eq 'setup') {
     }
 }
 
+Assert-StaticRuntime @((Join-Path $Build 'LightAPO.exe'), (Join-Path $Build 'LightAPO.dll'),
+    (Join-Path $Build 'LightAPO-Setup.exe'), (Join-Path $Build 'test_engine.exe'),
+    (Join-Path $Build 'test_com.exe'), (Join-Path $Build 'test_render.exe'))
 Write-Host 'BUILD_OK'

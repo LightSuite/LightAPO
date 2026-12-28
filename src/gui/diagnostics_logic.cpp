@@ -110,6 +110,84 @@ std::string format_audio_endpoints(const std::vector<AudioEndpointSnapshot>& end
     return out;
 }
 
+bool readiness_all_ok(const ReadinessState& s)
+{
+    return s.installed && s.apo_registered && s.apo_dll_exists && s.audio_service_running &&
+           s.active_render_devices > 0 && s.active_render_devices_with_apo > 0;
+}
+
+static std::string join_issues(const std::vector<std::string>& issues)
+{
+    std::string out;
+    for (size_t i = 0; i < issues.size(); ++i) {
+        if (!out.empty())
+            out += "; ";
+        out += issues[i];
+    }
+    return out;
+}
+
+std::string readiness_summary_line(const ReadinessState& s)
+{
+    if (readiness_all_ok(s))
+        return "All checks passed";
+    std::vector<std::string> issues;
+    if (!s.installed)
+        issues.push_back("LightAPO is not installed");
+    if (!s.apo_registered && !s.apo_dll_exists)
+        issues.push_back("APO is not registered");
+    else if (!s.apo_registered)
+        issues.push_back("APO registration is missing");
+    else if (!s.apo_dll_exists)
+        issues.push_back("APO DLL is missing");
+    if (!s.audio_service_running) {
+        if (s.audio_service_exists)
+            issues.push_back("Audio service is stopped");
+        else
+            issues.push_back("Audio service is unavailable");
+    }
+    if (s.active_render_devices <= 0)
+        issues.push_back("No active playback device");
+    else if (s.active_render_devices_with_apo <= 0)
+        issues.push_back("APO is not attached to an active output");
+    if (issues.empty())
+        return "Needs attention";
+    std::string out = "Needs repair: " + issues[0];
+    if (issues.size() > 1)
+        out += " (+" + std::to_string(issues.size() - 1) + " more)";
+    return out;
+}
+
+std::string readiness_detail_line(const ReadinessState& s)
+{
+    std::string install = s.installed
+        ? (s.installed_version.empty() ? std::string("Installed")
+                                       : "Installed v" + s.installed_version)
+        : std::string("Not installed");
+    std::string apo;
+    if (s.apo_registered && s.apo_dll_exists)
+        apo = "APO registered";
+    else if (s.apo_registered)
+        apo = "APO DLL missing";
+    else
+        apo = "APO not registered";
+    std::string audio = s.audio_service_running
+        ? std::string("Audio service running")
+        : (s.audio_service_exists ? std::string("Audio service stopped")
+                                  : std::string("Audio service unavailable"));
+    std::string outputs;
+    if (s.active_render_devices <= 0)
+        outputs = "No playback device";
+    else if (s.active_render_devices_with_apo <= 0)
+        outputs = "APO not attached to outputs";
+    else if (s.active_render_devices_with_apo == 1)
+        outputs = "1 output using LightAPO";
+    else
+        outputs = std::to_string(s.active_render_devices_with_apo) +
+                  " outputs using LightAPO";
+    return install + " | " + apo + " | " + audio + " | " + outputs;
+}
+
 std::string build_diagnostics_report_text(const DiagnosticsSnapshot& s)
 {
     std::string out;

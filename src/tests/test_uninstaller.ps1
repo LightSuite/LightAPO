@@ -30,6 +30,11 @@ try {
     Check (Test-GuidText "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}") "an identifier is accepted"
     Check (-not (Test-GuidText "..\..\Run")) "a path is not accepted as an identifier"
     Check (-not (Test-GuidText $null)) "an empty value is not accepted as an identifier"
+    $uninstallText = Get-Content $script -Raw
+    Check ($uninstallText -match 'Remove-MpoTask' -and
+           $uninstallText -match 'Unregister-ScheduledTask') "uninstaller removes the MPO tasks"
+    Check ($uninstallText -match 'Remove-LightApoShortcuts' -and
+           $uninstallText -match 'CommonDesktopDirectory') "uninstaller removes all-users and legacy shortcuts"
 } finally {
     if (Test-Path "$data\profiles") { & cmd /c rmdir "$data\profiles" | Out-Null }
     Remove-Item -LiteralPath $root -Recurse -Force
