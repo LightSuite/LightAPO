@@ -18,7 +18,7 @@ Harness legend (windowless, tests only, fake state, gitignored output):
 - `engine` / `com` - `test_engine.exe` / `test_com.exe` exit 0
   (DSP/config/identity/dev walls; COM exports + offline pipeline).
 - `installer*` - `render:installer/*` pixels only; real install/UAC
-  forbidden in this phase (`scripts\test_installer.ps1` is the separate
+  forbidden in this phase (`src\tests\test_installer.ps1` is the separate
   sandboxed gate, not run here).
 
 Status: **tested** | **fails** (known defect) | **NC** (not coverable
@@ -163,7 +163,7 @@ windowless, reason) | **pending** (harness item feasible, not written).
 | Surface | Code | Status |
 |---|---|---|
 | Setup pages: Install options, Target folder, SYSTEM CHECK, progress, Done, Error, Uninstall confirm, Uninstall done | `render_setup.cpp` | pixels only `render:installer/options|target|done|uninstall|uninstall-done|error` (6 cases x 4 = 24 PNG); buttons/wizard clicks = **pending** (no flow harness for setup.exe) |
-| Real elevated install/uninstall, shortcuts, task creation, payload extraction | `setup.cpp`, scripts | **NC** (UAC/install forbidden in this phase; `scripts\test_installer.ps1` is the separate sandboxed gate) |
+| Real elevated install/uninstall, shortcuts, task creation, payload extraction | `setup.cpp`, scripts | **NC** (UAC/install forbidden in this phase; `src\tests\test_installer.ps1` is the separate sandboxed gate) |
 | APO DLL + COM registration / endpoint setup | `src\apo`, `scripts\install.ps1` | `com` exit 0 offline pipeline; real COM/endpoints = **NC** |
 
 ## 13. App-level surfaces

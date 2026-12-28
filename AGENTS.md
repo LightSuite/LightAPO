@@ -34,7 +34,8 @@ Read `docs/agents/memory.md` first and update it at task close.
   `-AllowSystemChanges` or CI. `src\tests\test_installer.ps1`/`test_uninstaller.ps1` parse
   install/uninstall scripts by AST and test on `%TEMP%`; keep scripts PowerShell-parseable.
 - `scripts\release-local.ps1` kills `LightAPO`/`LightEQ`, builds/tests/packages/installs and
-  verifies hashes; never run without explicit request.
+  verifies hashes; local release/install/relaunch is part of the global delivery rule; full
+  GitHub release/tag/push requires explicit approval.
 
 ## DEV sandbox and safety
 

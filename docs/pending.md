@@ -1,7 +1,3 @@
-# LightAPO - Open doubts (from the 2026-12-27 rules purge)
+# LightAPO — Open doubts
 
-Conservative choice made in each case: current documented behavior kept; parent session decides.
-
-- Installer security items in `docs\history\todo-completed.md` are checked done, but their own note says the full elevated install smoke (fresh install, upgrade, malicious pre-created junction/symlink rejection) was only parser/helper-checked locally. Not verified live in this purge either — confirm with a phase-2 elevated run before treating junction rejection as proven.
-- ~~Several UI measures were retained from the prior UI skill without a full code re-check (prompt-dialog button geometry, limiter row centers, Presets card/row geometry, header action-button x-ranges).~~ Closed 2026-12-27: re-verified against code; only correction was the header action-button y in the Measures table (y18..48 → y23..53, `src\gui\presets_window.cpp:376-379`, `recordings_window.cpp:227-228`, `recorder_setup_window.cpp:79-80,210`). All other numbers matched.
-- ~~Old `AGENTS.md` GUI link-lib list omitted `winhttp`/`dwrite`/`mmdevapi`, so the list was dropped in favor of `build.bat` as canonical. Confirm no other doc needs a lib list.~~ Closed 2026-12-27: `scripts\build.bat:34` is canonical (GUI link includes `winhttp.lib`/`dwrite.lib`/`mmdevapi.lib`); no current doc/skill carries a lib list that needs them (mentions remain only in non-normative history/memory).
+- Installer security full elevated smoke (fresh install, upgrade, pre-created junction/symlink rejection) was only parser/helper-checked locally; confirm with a phase-2 elevated run before treating junction rejection as proven.
