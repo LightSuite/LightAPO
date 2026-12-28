@@ -13,7 +13,7 @@ Harness legend (windowless, tests only, fake state, gitignored output):
   (48 cases x 4 variants light/dark x 96/144 = 192 PNG, 0 failures;
   per-PNG text guard in `render_text_guard.h`).
 - `flow:<flow>#NN` - `build\test_render.exe --flows build\qa\flows`
-  (17 flows / 101 steps / 101 PNG at light-96, 0 failures; real
+  (17 flows / 103 steps / 103 PNG at light-96, 0 failures; real
   hit-tests, window-proc handlers, prompt state machine).
 - `engine` / `com` - `test_engine.exe` / `test_com.exe` exit 0
   (DSP/config/identity/dev walls; COM exports + offline pipeline).
@@ -90,9 +90,12 @@ windowless, reason) | **pending** (harness item feasible, not written).
 | Header `Close` (top-level) + embedded Close | `recwin_close_hit` | pixels `render:recordings/embedded`; close click = **pending** (DestroyWindow path) |
 | Per-row `Copy` button (fake clipboard + status) | `recwin_copy_hit`, `copy_file_to_clipboard` | tested `flow:recordings#01` (fake clipboard); real CF_HDROP = **NC** |
 | Per-row `Play` / `Stop` toggle | `recwin_play_hit`, `start/stop_recording_playback` | tested `flow:recordings#02..03` (fake playback); real Media Foundation = **NC** |
+| Row double-click plays and `Play/Stop` reflects state | `WM_LBUTTONDBLCLK`, `recwin_toggle_playback` | tested `flow:recordings#06` (fake playback); real Media Foundation = **NC** |
 | Row click = Copy | row hit | **pending** |
 | Scrollbar drag + wheel | `recwin_scrollbar_hit` | tested `flow:recordings#04..05` |
-| Empty state (`No recordings yet.`), overflow list, long names | paint | pixels `render:recordings/empty|normal|overflow|embedded`; play missing file error = **pending** (static at `recordings_window.cpp:486-490`) |
+| Empty state (`No recordings yet.`), overflow list, long names | paint | pixels `render:recordings/empty|normal|overflow|embedded`; play missing file error = **pending** |
+| F2 inline rename + existing-name replace confirmation | `recwin_start_rename`, `recwin_commit_rename`, `recwin_apply_rename`, `recwin_confirm_hit` | tested `flow:recordings#07` (fake FS seam); pure helpers in `engine` |
+| Delete key inline confirmation + in-place list refresh (no close) | `recwin_apply_delete`, `WM_KEYDOWN VK_DELETE` | tested `flow:recordings#08` (fake FS seam); Esc/cancel covered by flow |
 
 ## 7. Recorder setup window (`recorder_setup_window.cpp`)
 
@@ -179,8 +182,8 @@ windowless, reason) | **pending** (harness item feasible, not written).
 
 ## 14. Summary counts (surface rows above)
 
-- rows: 87 (5 pixel-only rows)
-- tested: 60
+- rows: 89 (5 pixel-only rows)
+- tested: 63
 - fails: 0
 - NC: 21
 - pending: 16

@@ -16,11 +16,18 @@
 #include "ui_text.h"
 #include "config_format.h"
 
+enum RecWinInlineAction {
+    REC_INLINE_NONE = 0,
+    REC_INLINE_DELETE,
+    REC_INLINE_RENAME_EXISTS,
+};
+
 struct RecordingsWindowState {
     HWND hwnd = nullptr;
     std::vector<RecordingEntry> items;
     int hover = -1;
     int pressed = -1;
+    int selected = -1;
     int hover_play = -1;
     int pressed_play = -1;
     int hover_copy = -1;
@@ -32,6 +39,14 @@ struct RecordingsWindowState {
     bool close_pressed = false;
     bool embedded = false;
     std::string status;
+    bool renaming = false;
+    int rename_row = -1;
+    std::wstring rename_input;
+    std::wstring rename_target;
+    int inline_action = REC_INLINE_NONE;
+    int inline_row = -1;
+    int hover_confirm = -1;
+    int pressed_confirm = -1;
 };
 
 static RecordingsWindowState g_recwin;
@@ -65,8 +80,21 @@ static void load_recordings_list()
     g_recwin.items.clear();
     g_recwin.hover = -1;
     g_recwin.pressed = -1;
+    g_recwin.selected = -1;
+    g_recwin.hover_play = -1;
+    g_recwin.pressed_play = -1;
+    g_recwin.hover_copy = -1;
+    g_recwin.pressed_copy = -1;
     g_recwin.copied = -1;
     g_recwin.scroll = 0;
+    g_recwin.renaming = false;
+    g_recwin.rename_row = -1;
+    g_recwin.rename_input.clear();
+    g_recwin.rename_target.clear();
+    g_recwin.inline_action = REC_INLINE_NONE;
+    g_recwin.inline_row = -1;
+    g_recwin.hover_confirm = -1;
+    g_recwin.pressed_confirm = -1;
     g_recwin.status.clear();
 
     std::wstring folder = recorder_save_folder_wide();
@@ -230,6 +258,212 @@ static void clamp_recwin_scroll()
                                           recwin_visible_rows());
 }
 
+static std::string recwin_to_utf8(const std::wstring& s)
+{
+    return g_host.wide_to_utf8 ? g_host.wide_to_utf8(s) : std::string();
+}
+
+static bool recwin_rename_file(const std::wstring& old_path, const std::wstring& new_path,
+                               bool replace)
+{
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)old_path;
+        (void)new_path;
+        (void)replace;
+        return true;
+    }
+#endif
+    DWORD flags = replace ? MOVEFILE_REPLACE_EXISTING : 0;
+    return MoveFileExW(old_path.c_str(), new_path.c_str(), flags) != 0;
+}
+
+static bool recwin_delete_file(const std::wstring& path)
+{
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        (void)path;
+        return true;
+    }
+#endif
+    return DeleteFileW(path.c_str()) != 0;
+}
+
+static void recwin_clear_inline()
+{
+    g_recwin.inline_action = REC_INLINE_NONE;
+    g_recwin.inline_row = -1;
+    g_recwin.hover_confirm = -1;
+    g_recwin.pressed_confirm = -1;
+}
+
+static void recwin_cancel_rename(bool set_status)
+{
+    g_recwin.renaming = false;
+    g_recwin.rename_row = -1;
+    g_recwin.rename_input.clear();
+    g_recwin.rename_target.clear();
+    if (set_status)
+        g_recwin.status = "Rename canceled";
+}
+
+static void recwin_start_rename(int row)
+{
+    if (row < 0 || row >= (int)g_recwin.items.size())
+        return;
+    std::wstring filename = recwin_filename_from_path(g_recwin.items[(size_t)row].path);
+    std::wstring ext = recwin_extract_extension(filename);
+    g_recwin.renaming = true;
+    g_recwin.rename_row = row;
+    g_recwin.rename_input = ext.empty() ? filename
+                                        : filename.substr(0, filename.size() - ext.size());
+    g_recwin.rename_target.clear();
+    recwin_clear_inline();
+    g_recwin.selected = row;
+    g_recwin.status = "Renaming: type a new name - Enter to save, Esc to cancel";
+}
+
+static bool recwin_toggle_playback(int row)
+{
+    if (row < 0 || row >= (int)g_recwin.items.size())
+        return false;
+    const RecordingEntry& e = g_recwin.items[(size_t)row];
+    if (g_rec_playing && g_rec_playing_path == e.path) {
+        stop_recording_playback();
+        g_recwin.status = "Playback stopped: " + e.name;
+        return true;
+    }
+    if (start_recording_playback(e.path)) {
+        g_recwin.status = "Playing: " + e.name;
+        return true;
+    }
+    g_recwin.status = "Could not play the recording";
+    return false;
+}
+
+static bool recwin_apply_rename(int row, const std::wstring& new_filename, bool replace)
+{
+    if (row < 0 || row >= (int)g_recwin.items.size()) {
+        recwin_cancel_rename(false);
+        recwin_clear_inline();
+        return false;
+    }
+    const std::wstring old_path = g_recwin.items[(size_t)row].path;
+    const std::wstring old_filename = recwin_filename_from_path(old_path);
+    const std::wstring folder = old_path.substr(0, old_path.size() - old_filename.size());
+    const std::wstring new_path = folder + new_filename;
+    if (g_rec_playing && g_rec_playing_path == old_path)
+        stop_recording_playback();
+    if (!recwin_rename_file(old_path, new_path, replace)) {
+        recwin_cancel_rename(false);
+        recwin_clear_inline();
+        g_recwin.status = "Could not rename the recording";
+        return false;
+    }
+    if (replace) {
+        for (int i = 0; i < (int)g_recwin.items.size(); ++i) {
+            if (i == row)
+                continue;
+            if (!recwin_filename_eq(recwin_filename_from_path(g_recwin.items[(size_t)i].path),
+                                    new_filename))
+                continue;
+            if (g_rec_playing && g_rec_playing_path == g_recwin.items[(size_t)i].path)
+                stop_recording_playback();
+            g_recwin.items.erase(g_recwin.items.begin() + i);
+            if (i < row)
+                --row;
+            if (g_recwin.copied == i)
+                g_recwin.copied = -1;
+            else if (g_recwin.copied > i)
+                --g_recwin.copied;
+            if (g_recwin.selected == i)
+                g_recwin.selected = -1;
+            else if (g_recwin.selected > i)
+                --g_recwin.selected;
+            break;
+        }
+    }
+    g_recwin.items[(size_t)row].path = new_path;
+    g_recwin.items[(size_t)row].name = recwin_to_utf8(new_filename);
+    g_recwin.selected = row;
+    recwin_cancel_rename(false);
+    recwin_clear_inline();
+    clamp_recwin_scroll();
+    g_recwin.status = "Renamed: " + recwin_to_utf8(old_filename) + " -> " +
+                      recwin_to_utf8(new_filename);
+    return true;
+}
+
+static void recwin_commit_rename()
+{
+    if (!g_recwin.renaming)
+        return;
+    int row = g_recwin.rename_row;
+    if (row < 0 || row >= (int)g_recwin.items.size()) {
+        recwin_cancel_rename(false);
+        return;
+    }
+    std::wstring trimmed = recwin_trim_name(g_recwin.rename_input);
+    if (trimmed.empty()) {
+        g_recwin.status = "Enter a name for the recording";
+        return;
+    }
+    if (recwin_name_has_invalid_chars(trimmed)) {
+        g_recwin.status = "A name cannot contain \\ / : * ? \" < > |";
+        return;
+    }
+    const std::wstring old_filename =
+        recwin_filename_from_path(g_recwin.items[(size_t)row].path);
+    const std::wstring new_filename = recwin_build_rename_filename(trimmed, old_filename);
+    if (new_filename == old_filename) {
+        recwin_cancel_rename(false);
+        g_recwin.status.clear();
+        return;
+    }
+    if (recwin_filename_exists(g_recwin.items, row, new_filename)) {
+        g_recwin.renaming = false;
+        g_recwin.rename_input.clear();
+        g_recwin.rename_target = new_filename;
+        g_recwin.inline_action = REC_INLINE_RENAME_EXISTS;
+        g_recwin.inline_row = row;
+        g_recwin.hover_confirm = -1;
+        g_recwin.pressed_confirm = -1;
+        g_recwin.status = "A recording named " + recwin_to_utf8(new_filename) +
+                          " already exists";
+        return;
+    }
+    recwin_apply_rename(row, new_filename, false);
+}
+
+static void recwin_apply_delete()
+{
+    int row = g_recwin.inline_row;
+    if (row < 0 || row >= (int)g_recwin.items.size()) {
+        recwin_clear_inline();
+        return;
+    }
+    const RecordingEntry e = g_recwin.items[(size_t)row];
+    if (g_rec_playing && g_rec_playing_path == e.path)
+        stop_recording_playback();
+    if (!recwin_delete_file(e.path)) {
+        recwin_clear_inline();
+        g_recwin.status = "Could not delete the recording";
+        return;
+    }
+    g_recwin.items.erase(g_recwin.items.begin() + row);
+    if (g_recwin.copied == row)
+        g_recwin.copied = -1;
+    else if (g_recwin.copied > row)
+        --g_recwin.copied;
+    if (g_recwin.selected == row)
+        g_recwin.selected = -1;
+    else if (g_recwin.selected > row)
+        --g_recwin.selected;
+    recwin_clear_inline();
+    clamp_recwin_scroll();
+    g_recwin.status = "Deleted: " + e.name;
+}
+
 static void paint_recordings_window(HDC dc)
 {
     const Theme& theme = *g_host.theme;
@@ -287,23 +521,66 @@ static void paint_recordings_window(HDC dc)
             else if (playing)
                 g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 3),
                                   (float)(y + kRecWinRowH), 1.5f, theme.green, nullptr);
-            g_host.draw_text(dc, e.name, kRecWinRowX + 42, y + 4, row_w - 198, 22,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                             *g_host.font, theme.text);
-            g_host.draw_text(dc, e.meta, kRecWinRowX + 42, y + 24, row_w - 198, 16,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.small_font,
-                             theme.text2);
-            g_host.draw_plain_button(dc, copy_l, y + 8, copy_l + 56, y + 38, "Copy",
-                                     g_recwin.hover_copy == idx, g_recwin.pressed_copy == idx,
-                                     false);
-            if (playing) {
-                g_host.draw_plain_button(dc, play_l, y + 8, play_l + 76, y + 38, "Stop",
-                                         g_recwin.hover_play == idx, g_recwin.pressed_play == idx,
-                                         false);
+            const bool renaming_row = g_recwin.renaming && g_recwin.rename_row == idx;
+            const bool delete_confirm =
+                g_recwin.inline_action == REC_INLINE_DELETE && g_recwin.inline_row == idx;
+            const bool rename_confirm =
+                g_recwin.inline_action == REC_INLINE_RENAME_EXISTS && g_recwin.inline_row == idx;
+            if (delete_confirm || rename_confirm) {
+                std::string title;
+                std::string detail;
+                if (delete_confirm) {
+                    title = "Delete \"" + e.name + "\"?";
+                    detail = "This cannot be undone.";
+                } else {
+                    title = "Replace \"" + recwin_to_utf8(g_recwin.rename_target) + "\"?";
+                    detail = "A recording with that name already exists.";
+                }
+                g_host.draw_text(dc, title, kRecWinRowX + 42, y + 4, row_w - 198, 22,
+                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                                 *g_host.font, theme.text);
+                g_host.draw_text(dc, detail, kRecWinRowX + 42, y + 24, row_w - 198, 16,
+                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                                 *g_host.small_font, theme.red);
+                g_host.draw_plain_button(dc, copy_l, y + 8, copy_l + 56, y + 38, "Cancel",
+                                         g_recwin.hover_confirm == 0,
+                                         g_recwin.pressed_confirm == 0, false);
+                g_host.draw_action_button(dc, play_l, y + 8, play_l + 76, y + 38,
+                                          delete_confirm ? "Delete" : "Replace", theme.red,
+                                          g_recwin.hover_confirm == 1,
+                                          g_recwin.pressed_confirm == 1);
             } else {
-                g_host.draw_action_button(dc, play_l, y + 8, play_l + 76, y + 38, "Play",
-                                          theme.accent, g_recwin.hover_play == idx,
-                                          g_recwin.pressed_play == idx);
+                if (renaming_row) {
+                    std::wstring ext = recwin_extract_extension(
+                        recwin_filename_from_path(e.path));
+                    std::string edit =
+                        recwin_to_utf8(g_recwin.rename_input) + recwin_to_utf8(ext) + "|";
+                    g_host.fill_round(dc, (float)(kRecWinRowX + 38), (float)(y + 4),
+                                      (float)(copy_l - 8), (float)(y + 28), 4, theme.control,
+                                      &theme.accent);
+                    g_host.draw_text(dc, edit, kRecWinRowX + 42, y + 4, row_w - 198, 24,
+                                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                                     *g_host.font, theme.text);
+                } else {
+                    g_host.draw_text(dc, e.name, kRecWinRowX + 42, y + 4, row_w - 198, 22,
+                                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                                     *g_host.font, theme.text);
+                }
+                g_host.draw_text(dc, e.meta, kRecWinRowX + 42, y + 24, row_w - 198, 16,
+                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.small_font,
+                                 theme.text2);
+                g_host.draw_plain_button(dc, copy_l, y + 8, copy_l + 56, y + 38, "Copy",
+                                         g_recwin.hover_copy == idx,
+                                         g_recwin.pressed_copy == idx, false);
+                if (playing) {
+                    g_host.draw_plain_button(dc, play_l, y + 8, play_l + 76, y + 38, "Stop",
+                                             g_recwin.hover_play == idx,
+                                             g_recwin.pressed_play == idx, false);
+                } else {
+                    g_host.draw_action_button(dc, play_l, y + 8, play_l + 76, y + 38, "Play",
+                                              theme.accent, g_recwin.hover_play == idx,
+                                              g_recwin.pressed_play == idx);
+                }
             }
             if (slot < visible - 1)
                 g_host.fill_round(dc, (float)(kRecWinRowX + 12),
@@ -391,11 +668,26 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        bool close = recwin_close_hit(x, y, g_recwin.embedded);
+        if (g_recwin.inline_action != REC_INLINE_NONE) {
+            int hc = recwin_confirm_hit(x, y, g_recwin.inline_row, g_recwin.scroll,
+                                        recwin_visible_rows(), g_recwin.embedded);
+            if (g_recwin.pressed_confirm >= 0 && hc != g_recwin.pressed_confirm)
+                hc = -1;
+            if (hc != g_recwin.hover_confirm || close != g_recwin.close_hover) {
+                g_recwin.hover_confirm = hc;
+                g_recwin.close_hover = close;
+                g_recwin.hover = -1;
+                g_recwin.hover_play = -1;
+                g_recwin.hover_copy = -1;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
         int count = (int)g_recwin.items.size();
         int row = recwin_row_at(x, y, count, g_recwin.scroll, recwin_visible_rows(), recwin_row_w());
         if (g_recwin.pressed >= 0 && row != g_recwin.pressed)
             row = -1;
-        bool close = recwin_close_hit(x, y, g_recwin.embedded);
         int hp = (row >= 0 && recwin_play_hit(x, y, row, g_recwin.scroll, recwin_visible_rows(), g_recwin.embedded)) ? row : -1;
         if (g_recwin.pressed_play >= 0 && hp != g_recwin.pressed_play)
             hp = -1;
@@ -416,6 +708,7 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         g_recwin.hover = -1;
         g_recwin.hover_play = -1;
         g_recwin.hover_copy = -1;
+        g_recwin.hover_confirm = -1;
         g_recwin.close_hover = false;
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
@@ -430,14 +723,43 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         if (recwin_scrollbar_hit(x, y, count, recwin_scroll_x(), recwin_visible_rows())) {
+            if (g_recwin.inline_action != REC_INLINE_NONE) {
+                recwin_clear_inline();
+                g_recwin.status.clear();
+            }
             g_recwin.scroll_dragging = true;
             g_recwin.scroll = recwin_scroll_from_y(y, count, recwin_visible_rows());
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        if (g_recwin.inline_action != REC_INLINE_NONE) {
+            int hit = recwin_confirm_hit(x, y, g_recwin.inline_row, g_recwin.scroll,
+                                         recwin_visible_rows(), g_recwin.embedded);
+            if (hit >= 0) {
+                g_recwin.pressed_confirm = hit;
+                SetCapture(hwnd);
+            } else {
+                bool was_delete = g_recwin.inline_action == REC_INLINE_DELETE;
+                recwin_clear_inline();
+                g_recwin.status = was_delete ? "Delete canceled" : "Rename canceled";
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         int row = recwin_row_at(x, y, count, g_recwin.scroll, recwin_visible_rows(), recwin_row_w());
+        if (g_recwin.renaming) {
+            if (row == g_recwin.rename_row) {
+                int ry = recwin_slot_row_y(row, g_recwin.scroll, recwin_visible_rows());
+                const int edit_r = g_recwin.embedded ? 752 : 360;
+                if (x >= kRecWinRowX + 38 && x <= edit_r && y >= ry + 4 && y <= ry + 28)
+                    return 0;
+            }
+            recwin_cancel_rename(true);
+        }
         if (row >= 0) {
+            g_recwin.selected = row;
+            g_recwin.hover = row;
             if (recwin_play_hit(x, y, row, g_recwin.scroll, recwin_visible_rows(), g_recwin.embedded))
                 g_recwin.pressed_play = row;
             else if (recwin_copy_hit(x, y, row, g_recwin.scroll, recwin_visible_rows(), g_recwin.embedded))
@@ -461,6 +783,29 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        if (g_recwin.pressed_confirm >= 0) {
+            int which = g_recwin.pressed_confirm;
+            int hit = recwin_confirm_hit(x, y, g_recwin.inline_row, g_recwin.scroll,
+                                         recwin_visible_rows(), g_recwin.embedded);
+            int action = g_recwin.inline_action;
+            int row = g_recwin.inline_row;
+            g_recwin.pressed_confirm = -1;
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (hit == which) {
+                if (which == 0) {
+                    recwin_clear_inline();
+                    g_recwin.status = action == REC_INLINE_DELETE ? "Delete canceled"
+                                                                  : "Rename canceled";
+                } else if (action == REC_INLINE_DELETE) {
+                    recwin_apply_delete();
+                } else if (action == REC_INLINE_RENAME_EXISTS) {
+                    recwin_apply_rename(row, g_recwin.rename_target, true);
+                }
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         bool close_click = g_recwin.close_pressed && recwin_close_hit(x, y, g_recwin.embedded);
         int play_row = g_recwin.pressed_play;
         bool play_click = play_row >= 0 && recwin_play_hit(x, y, play_row, g_recwin.scroll, recwin_visible_rows(), g_recwin.embedded);
@@ -479,15 +824,8 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         if (play_click && play_row < count) {
-            const RecordingEntry& e = g_recwin.items[(size_t)play_row];
-            if (g_rec_playing && g_rec_playing_path == e.path) {
-                stop_recording_playback();
-                g_recwin.status = "Playback stopped: " + e.name;
-            } else if (start_recording_playback(e.path)) {
-                g_recwin.status = "Playing: " + e.name;
-            } else {
-                g_recwin.status = "Could not play the recording";
-            }
+            g_recwin.selected = play_row;
+            recwin_toggle_playback(play_row);
         } else if ((copy_click || row_click) && pressed < count) {
             int copy_idx = copy_click ? copy_row : pressed;
             if (copy_idx >= 0 && copy_idx < count) {
@@ -504,10 +842,32 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
+    case WM_LBUTTONDBLCLK: {
+        int x = recwin_logical_x((short)LOWORD(lp));
+        int y = recwin_logical_y((short)HIWORD(lp));
+        int count = (int)g_recwin.items.size();
+        if (g_recwin.inline_action != REC_INLINE_NONE || g_recwin.renaming ||
+            recwin_close_hit(x, y, g_recwin.embedded) ||
+            recwin_scrollbar_hit(x, y, count, recwin_scroll_x(), recwin_visible_rows()))
+            return 0;
+        int row = recwin_row_at(x, y, count, g_recwin.scroll, recwin_visible_rows(),
+                                recwin_row_w());
+        if (row < 0 || row >= count)
+            return 0;
+        if (recwin_copy_hit(x, y, row, g_recwin.scroll, recwin_visible_rows(),
+                            g_recwin.embedded))
+            return 0;
+        g_recwin.selected = row;
+        g_recwin.hover = row;
+        recwin_toggle_playback(row);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
     case WM_CAPTURECHANGED:
         g_recwin.pressed = -1;
         g_recwin.pressed_play = -1;
         g_recwin.pressed_copy = -1;
+        g_recwin.pressed_confirm = -1;
         g_recwin.scroll_dragging = false;
         g_recwin.close_pressed = false;
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -524,6 +884,10 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         }
         return 0;
     case WM_MOUSEWHEEL: {
+        if (g_recwin.inline_action != REC_INLINE_NONE) {
+            recwin_clear_inline();
+            g_recwin.status.clear();
+        }
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
         if (delta > 0)
             g_recwin.scroll--;
@@ -533,9 +897,71 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
-    case WM_KEYDOWN:
+    case WM_KEYDOWN: {
         if (wp == VK_ESCAPE) {
+            if (g_recwin.inline_action != REC_INLINE_NONE) {
+                bool was_delete = g_recwin.inline_action == REC_INLINE_DELETE;
+                recwin_clear_inline();
+                g_recwin.status = was_delete ? "Delete canceled" : "Rename canceled";
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (g_recwin.renaming) {
+                recwin_cancel_rename(true);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             DestroyWindow(hwnd);
+            return 0;
+        }
+        int count = (int)g_recwin.items.size();
+        int target_row = (g_recwin.hover >= 0 && g_recwin.hover < count)
+                             ? g_recwin.hover
+                             : g_recwin.selected;
+        if (wp == VK_F2) {
+            if (!g_recwin.renaming && g_recwin.inline_action == REC_INLINE_NONE &&
+                target_row >= 0 && target_row < count) {
+                recwin_start_rename(target_row);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (wp == VK_DELETE) {
+            if (!g_recwin.renaming && g_recwin.inline_action == REC_INLINE_NONE &&
+                target_row >= 0 && target_row < count) {
+                g_recwin.inline_action = REC_INLINE_DELETE;
+                g_recwin.inline_row = target_row;
+                g_recwin.selected = target_row;
+                g_recwin.hover_confirm = -1;
+                g_recwin.pressed_confirm = -1;
+                g_recwin.status = "Delete \"" +
+                                  g_recwin.items[(size_t)target_row].name + "\"?";
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (g_recwin.renaming && g_recwin.inline_action == REC_INLINE_NONE &&
+            wp == VK_RETURN) {
+            recwin_commit_rename();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        return 0;
+    }
+    case WM_CHAR:
+        if (g_recwin.renaming && g_recwin.inline_action == REC_INLINE_NONE) {
+            wchar_t c = (wchar_t)wp;
+            if (c == L'\r' || c == L'\n') {
+                recwin_commit_rename();
+            } else if (c == 8 || c == 127) {
+                if (!g_recwin.rename_input.empty())
+                    g_recwin.rename_input.pop_back();
+            } else if (c == 27) {
+                recwin_cancel_rename(true);
+            } else if (c >= 32 && g_recwin.rename_input.size() < 120) {
+                g_recwin.rename_input.push_back(c);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         return 0;
@@ -585,6 +1011,7 @@ void open_recordings_window(HWND owner, const RecordingsHost& host)
     if (!registered) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof(wc));
+        wc.style = CS_DBLCLKS;
         wc.lpfnWndProc = recordings_proc;
         wc.hInstance = inst;
         wc.hIcon = g_host.icon_big ? g_host.icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);

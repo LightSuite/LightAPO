@@ -66,12 +66,113 @@ inline bool recwin_close_hit(int x, int y, bool embedded = false)
                     : recwin_point_in(x, y, 464, 23, 528, 53);
 }
 
+inline std::wstring recwin_filename_from_path(const std::wstring& path)
+{
+    size_t sep = path.find_last_of(L"\\/");
+    return sep == std::wstring::npos ? path : path.substr(sep + 1);
+}
+
+inline std::wstring recwin_extract_extension(const std::wstring& filename)
+{
+    size_t dot = filename.rfind(L'.');
+    if (dot == std::wstring::npos || dot == 0)
+        return std::wstring();
+    return filename.substr(dot);
+}
+
+inline std::wstring recwin_trim_name(const std::wstring& s)
+{
+    size_t l = 0, r = s.size();
+    while (l < r && (s[l] == L' ' || s[l] == L'\t' || s[l] == L'\r' || s[l] == L'\n'))
+        ++l;
+    while (r > l && (s[r - 1] == L' ' || s[r - 1] == L'\t' || s[r - 1] == L'\r' ||
+                     s[r - 1] == L'\n'))
+        --r;
+    return s.substr(l, r - l);
+}
+
+inline bool recwin_name_has_invalid_chars(const std::wstring& name)
+{
+    for (wchar_t c : name) {
+        if (c < 32)
+            return true;
+        switch (c) {
+        case L'<': case L'>': case L':': case L'"': case L'/':
+        case L'\\': case L'|': case L'?': case L'*':
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
+inline bool recwin_fold_char_eq(wchar_t a, wchar_t b)
+{
+    if (a >= L'A' && a <= L'Z')
+        a = (wchar_t)(a - L'A' + L'a');
+    if (b >= L'A' && b <= L'Z')
+        b = (wchar_t)(b - L'A' + L'a');
+    return a == b;
+}
+
+inline bool recwin_filename_eq(const std::wstring& a, const std::wstring& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!recwin_fold_char_eq(a[i], b[i]))
+            return false;
+    return true;
+}
+
+inline bool recwin_filename_exists(const std::vector<RecordingEntry>& items, int ignore_row,
+                                   const std::wstring& filename)
+{
+    for (size_t i = 0; i < items.size(); ++i) {
+        if ((int)i == ignore_row)
+            continue;
+        if (recwin_filename_eq(recwin_filename_from_path(items[i].path), filename))
+            return true;
+    }
+    return false;
+}
+
+inline std::wstring recwin_build_rename_filename(const std::wstring& input,
+                                                 const std::wstring& original_filename)
+{
+    std::wstring stem = recwin_trim_name(input);
+    std::wstring ext = recwin_extract_extension(original_filename);
+    if (stem.empty() || ext.empty())
+        return stem;
+    if (stem.size() >= ext.size() &&
+        recwin_filename_eq(stem.substr(stem.size() - ext.size()), ext))
+        return stem;
+    return stem + ext;
+}
+
 inline int recwin_slot_row_y(int row, int scroll, int visible_rows = kRecWinVisibleRows)
 {
     int slot = row - scroll;
     if (slot < 0 || slot >= visible_rows)
         return -1;
     return kRecWinListY + slot * kRecWinRowPitch;
+}
+
+// Confirm inline buttons reuse the row Copy (Cancel) and Play (confirm) slots.
+inline int recwin_confirm_hit(int x, int y, int row, int scroll,
+                              int visible_rows = kRecWinVisibleRows, bool embedded = false)
+{
+    int ry = recwin_slot_row_y(row, scroll, visible_rows);
+    if (ry < 0)
+        return -1;
+    const int cancel_l = embedded ? 760 : 368;
+    const int ok_l = embedded ? 824 : 432;
+    if (recwin_point_in(x, y, cancel_l, ry + 8, cancel_l + 56, ry + 38))
+        return 0;
+    if (recwin_point_in(x, y, ok_l, ry + 8, ok_l + 76, ry + 38))
+        return 1;
+    return -1;
 }
 
 inline bool recwin_play_hit(int x, int y, int row, int scroll,

@@ -1094,10 +1094,13 @@ static void run_recordings_checks()
           "recordings row hit testing rejects indices out of range", 0.0);
 
     std::vector<RecordingEntry> items(3);
+    items[0].path = L"C:\\fake\\old.mp3";
     items[0].name = "old";
     items[0].mtime = recording_filetime(0, 10);
+    items[1].path = L"C:\\fake\\new.mp3";
     items[1].name = "new";
     items[1].mtime = recording_filetime(1, 0);
+    items[2].path = L"C:\\fake\\mid.mp3";
     items[2].name = "mid";
     items[2].mtime = recording_filetime(0, 20);
     sort_recordings(items);
@@ -1107,6 +1110,21 @@ static void run_recordings_checks()
           "recordings file time combines high and low parts", 0.0);
     check(recording_list_should_add(false) && !recording_list_should_add(true),
           "recordings list skips directories", 0.0);
+
+    check(recwin_confirm_hit(368 + 10, row_y + 8, 3, 2) == 0 &&
+          recwin_confirm_hit(432 + 10, row_y + 8, 3, 2) == 1 &&
+          recwin_confirm_hit(360, row_y + 8, 3, 2) == -1 &&
+          recwin_confirm_hit(432 + 10, row_y + 8, 1, 2) == -1,
+          "recordings inline confirm hit splits cancel and confirm", 0.0);
+    check(recwin_extract_extension(L"rec-02.mp3") == L".mp3" &&
+          recwin_build_rename_filename(L"  take 2  ", L"rec-02.mp3") == L"take 2.mp3" &&
+          recwin_build_rename_filename(L"take.mp3", L"rec-02.mp3") == L"take.mp3" &&
+          recwin_build_rename_filename(L"take", L"rec") == L"take",
+          "recordings rename keeps the original extension", 0.0);
+    check(recwin_name_has_invalid_chars(L"a/b") && !recwin_name_has_invalid_chars(L"take 2") &&
+          recwin_filename_exists(items, 1, L"NEW.MP3") &&
+          !recwin_filename_exists(items, 0, L"new.mp3"),
+          "recordings rename validates names and finds case-insensitive conflicts", 0.0);
 }
 
 static void run_flat_fallback_checks()

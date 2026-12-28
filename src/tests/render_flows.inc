@@ -430,6 +430,30 @@ static void flow_recordings_click(int x, int y)
     recordings_proc(nullptr, WM_LBUTTONUP, 0, flow_xy(x, y));
 }
 
+static void flow_recordings_dblclick(int x, int y)
+{
+    recordings_proc(nullptr, WM_LBUTTONDBLCLK, 0, flow_xy(x, y));
+}
+
+static void flow_recordings_key(UINT vk)
+{
+    recordings_proc(nullptr, WM_KEYDOWN, vk, 0);
+}
+
+static void flow_recordings_char(wchar_t c)
+{
+    recordings_proc(nullptr, WM_CHAR, (WPARAM)c, 0);
+}
+
+static void flow_recordings_type_rename(const wchar_t* text)
+{
+    while (!g_recwin.rename_input.empty())
+        flow_recordings_char(8);
+    for (const wchar_t* p = text; p && *p; ++p)
+        flow_recordings_char(*p);
+    flow_recordings_char(L'\r');
+}
+
 static void flow_setup_click(int x, int y)
 {
     setup_proc(nullptr, WM_LBUTTONDOWN, 0, flow_xy(x, y));
@@ -1362,6 +1386,92 @@ static void flow_recordings(const std::wstring& out, FlowSummary& sum)
                      recordings_proc(nullptr, WM_MOUSEWHEEL, flow_wheel(WHEEL_DELTA),
                                      flow_xy(0, 0));
                  UX_EXPECT(rep, g_recwin.scroll == 0, "wheel up clamps at top");
+             },
+             paint, w, h, g_theme.bg, probes_recordings());
+
+    rep.step(L"double-click plays the row and Play/Stop reflects playback",
+             [&] {
+                 const int row = 2;
+                 const int ry = kRecWinListY + row * kRecWinRowPitch;
+                 flow_recordings_dblclick(150, ry + 23);
+                 UX_EXPECT(rep, g_rec_playing &&
+                                   g_rec_playing_path == g_recwin.items[row].path,
+                           "double-click starts playback");
+                 UX_EXPECT(rep, g_recwin.status == "Playing: rec-03.mp3",
+                           "double-click play status");
+                 UX_EXPECT(rep, g_recwin.selected == row, "double-click selects the row");
+                 flow_recordings_click(432 + 38, ry + 23);
+                 UX_EXPECT(rep, !g_rec_playing && g_recwin.status == "Playback stopped: rec-03.mp3",
+                           "Play/Stop button stops the double-click playback");
+             },
+             paint, w, h, g_theme.bg, probes_recordings());
+
+    rep.step(L"F2 renames inline and asks before replacing an existing name",
+             [&] {
+                 const int row = 2;
+                 const int ry = kRecWinListY + row * kRecWinRowPitch;
+                 flow_recordings_dblclick(150, ry + 23);
+                 flow_recordings_key(VK_F2);
+                 UX_EXPECT(rep, g_recwin.renaming && g_recwin.rename_row == row,
+                           "F2 starts inline rename");
+                 UX_EXPECT(rep, g_recwin.rename_input == L"rec-03",
+                           "rename preloads the base name without extension");
+                 flow_recordings_type_rename(L"take");
+                 UX_EXPECT(rep, !g_recwin.renaming && !g_rec_playing,
+                           "Enter commits rename and stops playback of the old path");
+                 UX_EXPECT(rep, g_recwin.items[row].name == "take.mp3" &&
+                                   g_recwin.items[row].path == L"C:\\fake\\take.mp3",
+                           "rename keeps the original extension");
+                 const int row2 = 3;
+                 const int ry2 = kRecWinListY + row2 * kRecWinRowPitch;
+                 flow_recordings_click(150, ry2 + 23);
+                 flow_recordings_key(VK_F2);
+                 flow_recordings_type_rename(L"take");
+                 UX_EXPECT(rep, g_recwin.inline_action == REC_INLINE_RENAME_EXISTS &&
+                                   g_recwin.inline_row == row2,
+                           "existing name opens inline replace confirmation");
+                 UX_EXPECT(rep, g_recwin.items[row2].name == "rec-04.mp3",
+                           "row is unchanged until Replace is confirmed");
+                 flow_recordings_click(368 + 28, ry2 + 23);
+                 UX_EXPECT(rep, g_recwin.inline_action == REC_INLINE_NONE &&
+                                   g_recwin.items[row2].name == "rec-04.mp3",
+                           "Cancel keeps the original name");
+                 flow_recordings_key(VK_F2);
+                 flow_recordings_type_rename(L"take");
+                 flow_recordings_click(432 + 38, ry2 + 23);
+                 int take_count = 0;
+                 for (const auto& e : g_recwin.items)
+                     if (e.name == "take.mp3")
+                         ++take_count;
+                 UX_EXPECT(rep, g_recwin.inline_action == REC_INLINE_NONE &&
+                                   take_count == 1 && g_recwin.items.size() == 11 &&
+                                   g_recwin.items[row].path == L"C:\\fake\\take.mp3",
+                           "Replace overwrites the conflicting recording without closing");
+             },
+             paint, w, h, g_theme.bg, probes_recordings());
+
+    rep.step(L"Delete asks inline confirmation and refreshes the list in place",
+             [&] {
+                 const int row = 1;
+                 const int ry = kRecWinListY + row * kRecWinRowPitch;
+                 flow_recordings_click(150, ry + 23);
+                 flow_recordings_key(VK_DELETE);
+                 UX_EXPECT(rep, g_recwin.inline_action == REC_INLINE_DELETE &&
+                                   g_recwin.inline_row == row,
+                           "Delete key opens inline confirmation");
+                 flow_recordings_click(368 + 28, ry + 23);
+                 UX_EXPECT(rep, g_recwin.inline_action == REC_INLINE_NONE &&
+                                   g_recwin.items.size() == 11,
+                           "Cancel keeps the recording");
+                 flow_recordings_key(VK_DELETE);
+                 flow_recordings_click(432 + 38, ry + 23);
+                 UX_EXPECT(rep, g_recwin.inline_action == REC_INLINE_NONE &&
+                                   g_recwin.items.size() == 10,
+                           "confirm removes the recording from the list");
+                 UX_EXPECT(rep, g_recwin.status == "Deleted: rec-02.mp3",
+                           "delete status stays in place");
+                 UX_EXPECT(rep, g_recwin.selected == -1 && g_recwin.copied == -1,
+                           "list selection and copied marks reset after delete");
              },
              paint, w, h, g_theme.bg, probes_recordings());
     flow_done(rep, sum);
