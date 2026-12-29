@@ -8257,6 +8257,21 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+// Native error dialog (Common Controls v6), falling back to MessageBoxW if unavailable.
+static void show_error_dialog(HWND owner, const wchar_t* text, const wchar_t* title)
+{
+    TASKDIALOGCONFIG cfg = {};
+    cfg.cbSize = sizeof(cfg);
+    cfg.hwndParent = owner;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    cfg.pszWindowTitle = title;
+    cfg.pszMainIcon = TD_ERROR_ICON;
+    cfg.pszContent = text;
+    cfg.dwCommonButtons = TDCBF_OK_BUTTON;
+    if (FAILED(TaskDialogIndirect(&cfg, nullptr, nullptr, nullptr)))
+        MessageBoxW(owner, text, title, MB_ICONERROR | MB_OK);
+}
+
 // Returns false when another instance is already running in this session.
 // The mutex is held until the process exits.
 static bool claim_single_instance(bool show_existing)
@@ -8264,10 +8279,10 @@ static bool claim_single_instance(bool show_existing)
     const wchar_t* mutex_name = lighteq_mutex_name();
     HANDLE mutex = CreateMutexW(nullptr, TRUE, mutex_name);
     if (lighteq_dev_mode() && !mutex) {
-        MessageBoxW(nullptr,
-                    L"LightAPO DEV could not create its single-instance mutex. "
-                    L"Aborting instead of risking the installed app's instance.",
-                    L"LightAPO DEV", MB_ICONERROR | MB_OK);
+        show_error_dialog(nullptr,
+                          L"LightAPO DEV could not create its single-instance mutex. "
+                          L"Aborting instead of risking the installed app's instance.",
+                          L"LightAPO DEV");
         return false;
     }
     if (!mutex || GetLastError() != ERROR_ALREADY_EXISTS)
@@ -8368,10 +8383,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (dev_mode && !lighteq_dev_isolation_ok()) {
         // Fail-closed: a DEV instance whose isolated data dir/registry key
         // cannot be resolved must abort here, never touch prod data.
-        MessageBoxW(nullptr,
-                    L"LightAPO DEV could not resolve its isolated data paths. "
-                    L"Aborting instead of touching the installed app's data.",
-                    L"LightAPO DEV", MB_ICONERROR | MB_OK);
+        show_error_dialog(nullptr,
+                          L"LightAPO DEV could not resolve its isolated data paths. "
+                          L"Aborting instead of touching the installed app's data.",
+                          L"LightAPO DEV");
         return 1;
     }
 

@@ -3,6 +3,13 @@
 Extends global (`~/.config/opencode/AGENTS.md`) and workspace (`windows_tools/AGENTS.md`).
 Read `docs/agents/memory.md` first and update it at task close.
 
+## UI look (mandatory)
+
+**UI look**: read `windows_tools/UI-STANDARD.md` before any UI edit; it overrides older style wording.
+Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in code, delete the line if already fixed, fix only when that view is in scope):
+- Settings uses `Back`: keep it only when shown inside the main window; a separate window uses caption X.
+- Settings toggles already match the standard; keep them.
+
 ## Purpose and architecture
 
 - Native Windows x64 C++17 (MSVC `/MT`) audio toolkit: APO DLL (COM) installed on render
