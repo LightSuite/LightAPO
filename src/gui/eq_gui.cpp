@@ -7108,7 +7108,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
         SetTimer(hwnd, TIMER_CONFIG_WATCH, 1000, nullptr);
-        SetTimer(hwnd, TIMER_LINK, 1000, nullptr);
+        // Poll hub commands quickly (150 ms) so LightSuite controls feel
+        // immediate; lightlink_publish_state() is change-gated with a 2 s
+        // heartbeat, so the extra ticks do not write the state file.
+        SetTimer(hwnd, TIMER_LINK, 150, nullptr);
         lightlink_publish_state();
         if (!lighteq_dev_mode() && !RegisterHotKey(hwnd, kRecHotkeyId, kRecHotkeyMods, kRecHotkeyVk))
             log_line("recorder hotkey Ctrl+Alt+R is already in use");
