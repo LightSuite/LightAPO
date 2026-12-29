@@ -18,6 +18,7 @@
 #include "hit_test.h"
 #include "app_version.h"
 #include "recordings_window_logic.h"
+#include "ui_scale.h"
 
 static const double kTwoPi = 6.28318530717958647692;
 static int g_failures = 0;
@@ -1393,6 +1394,21 @@ static void run_dev_identity_checks()
     check(apo_clean, "apo dll: contains no DEV paths/identity (always production)", 0);
 }
 
+static void run_ui_scale_checks()
+{
+    auto approx = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
+    check(approx(lightapo::fit_ui_scale(96, 1920, 1040, 960, 824, 16, 40), 1.0f),
+          "ui scale: 1080p keeps 96-DPI layout", lightapo::fit_ui_scale(96, 1920, 1040, 960, 824, 16, 40));
+    check(approx(lightapo::fit_ui_scale(96, 2560, 1400, 960, 824, 16, 40), 1400.0f / 1040.0f),
+          "ui scale: 1440p grows with work area", lightapo::fit_ui_scale(96, 2560, 1400, 960, 824, 16, 40));
+    check(approx(lightapo::fit_ui_scale(96, 3840, 2120, 960, 824, 16, 40), 2120.0f / 1040.0f),
+          "ui scale: 4K grows with work area", lightapo::fit_ui_scale(96, 3840, 2120, 960, 824, 16, 40));
+    check(approx(lightapo::fit_ui_scale(96, 1366, 728, 960, 824, 16, 40), 728.0f / 864.0f),
+          "ui scale: notebook clamps to fit", lightapo::fit_ui_scale(96, 1366, 728, 960, 824, 16, 40));
+    check(approx(lightapo::fit_ui_scale(240, 3840, 2120, 960, 824, 16, 40), 2120.0f / 864.0f),
+          "ui scale: high Windows scaling clamps to screen", lightapo::fit_ui_scale(240, 3840, 2120, 960, 824, 16, 40));
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1406,6 +1422,7 @@ int main(int argc, char** argv)
     run_recordings_checks();
     run_flat_fallback_checks();
     run_row_hit_checks();
+    run_ui_scale_checks();
     run_dev_identity_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);

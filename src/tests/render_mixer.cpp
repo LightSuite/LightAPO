@@ -102,7 +102,7 @@ int run_mixer_render_one(const wchar_t* out_dir, const wchar_t* name, const Them
                          int dpi)
 {
     mixer_set_theme(theme);
-    RECT work = { 0, 0, 4000, 3000 };
+    RECT work = dpi >= 144 ? RECT{ 0, 0, 2560, 1400 } : RECT{ 0, 0, 1920, 1040 };
     set_scale(static_cast<UINT>(dpi), work);
     if (!g_win.font || !g_win.title_font || !g_win.value_font) {
         std::printf("RENDER_FAIL mixer fonts\n");
@@ -222,7 +222,7 @@ static void mixer_flow_begin(const Theme& theme, const std::vector<MixerTrack>& 
                              const MixerLimiter& limiter)
 {
     mixer_set_theme(theme);
-    RECT work = { 0, 0, 4000, 3000 };
+    RECT work = { 0, 0, 1920, 1040 };
     set_scale(96, work);
     g_mx = MixerFlowState{};
     g_mx.limiter = limiter;

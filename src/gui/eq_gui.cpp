@@ -44,6 +44,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "recordings_window.h"
 #include "recorder_setup_window.h"
 #include "ui_text.h"
+#include "ui_scale.h"
 #include "lightlink.h"
 
 #ifdef _MSC_VER
@@ -5793,15 +5794,13 @@ static SIZE window_size_for_client(DWORD style, UINT dpi, int client_h)
     return s;
 }
 
-// Use the monitor's DPI, but never make the window larger than the work area.
+// Use the monitor's DPI, but scale with the work area on high-resolution
+// displays and never make the window larger than the work area.
 static float fit_scale(UINT dpi, const RECT& work)
 {
-    float s = dpi / 96.0f;
-    float max_w = (float)(work.right - work.left) / (float)(kClientW + 16);
-    float max_h = (float)(work.bottom - work.top) / (float)(kClientH + 40);
-    if (s > max_w) s = max_w;
-    if (s > max_h) s = max_h;
-    return s;
+    return lightapo::fit_ui_scale(dpi, static_cast<int>(work.right - work.left),
+                                  static_cast<int>(work.bottom - work.top), kClientW, kClientH,
+                                  16, 40);
 }
 
 static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t* fallback)
@@ -5846,6 +5845,23 @@ static void destroy_gdi_objects()
     if (g_button_font) DeleteObject(g_button_font);
     if (g_icon_font) DeleteObject(g_icon_font);
     g_font = g_small_font = g_small_bold_font = g_title_font = g_header_font = g_button_font = g_icon_font = nullptr;
+}
+
+static void apply_ui_scale(HWND hwnd, UINT dpi, const RECT& work, int x, int y)
+{
+    g_scale = fit_scale(dpi, work);
+    destroy_gdi_objects();
+    create_gdi_objects();
+    const SIZE size = window_size_for_client(static_cast<DWORD>(GetWindowLongA(hwnd, GWL_STYLE)),
+                                             dpi, kClientH);
+    const int max_x = static_cast<int>(work.right) - size.cx;
+    const int max_y = static_cast<int>(work.bottom) - size.cy;
+    if (x > max_x) x = max_x;
+    if (x < static_cast<int>(work.left)) x = static_cast<int>(work.left);
+    if (y > max_y) y = max_y;
+    if (y < static_cast<int>(work.top)) y = static_cast<int>(work.top);
+    SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 static void update_hover(HWND hwnd, int x, int y)
@@ -7901,6 +7917,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SETTINGCHANGE:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
+        if (msg == WM_SETTINGCHANGE && lp && lstrcmpiA(reinterpret_cast<LPCSTR>(lp), "WorkArea") == 0) {
+            MONITORINFO mi = { sizeof(mi) };
+            const HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (mon && GetMonitorInfoA(mon, &mi)) {
+                const UINT dpi = window_dpi(hwnd);
+                if (std::fabs(fit_scale(dpi, mi.rcWork) - g_scale) > 0.0001f) {
+                    RECT wr = {};
+                    GetWindowRect(hwnd, &wr);
+                    apply_ui_scale(hwnd, dpi, mi.rcWork, wr.left, wr.top);
+                }
+            }
+        }
         load_theme();
         apply_title_bar(hwnd);
         mixer_set_theme(g_theme);
@@ -7908,19 +7936,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
+    case WM_DISPLAYCHANGE: {
+        MONITORINFO mi = { sizeof(mi) };
+        const HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (mon && GetMonitorInfoA(mon, &mi)) {
+            RECT wr = {};
+            GetWindowRect(hwnd, &wr);
+            apply_ui_scale(hwnd, window_dpi(hwnd), mi.rcWork, wr.left, wr.top);
+        }
+        return 0;
+    }
+
     case WM_DPICHANGED: {
         const RECT* suggested = reinterpret_cast<const RECT*>(lp);
         MONITORINFO mi = { sizeof(mi) };
         GetMonitorInfoA(MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST), &mi);
-        UINT dpi = HIWORD(wp);
-        g_scale = fit_scale(dpi, mi.rcWork);
-        destroy_gdi_objects();
-        create_gdi_objects();
-        SIZE s = window_size_for_client((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi,
-                                        kClientH);
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        apply_ui_scale(hwnd, HIWORD(wp), mi.rcWork, suggested->left, suggested->top);
         return 0;
     }
 

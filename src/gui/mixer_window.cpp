@@ -20,6 +20,7 @@ namespace Gdiplus { using std::max; using std::min; }
 #include "mixer_sessions.h"
 #include "mixer_window.h"
 #include "ui_text.h"
+#include "ui_scale.h"
 
 // Layout in logical pixels (96 DPI): the content is authored on a 960x824
 // canvas and scaled uniformly to fit the client exactly (880/960), centered
@@ -1326,9 +1327,9 @@ static void delete_fonts()
 
 static void set_scale(UINT dpi, const RECT& work)
 {
-    g_win.scale = std::min(dpi / 96.0f,
-                           std::min((work.right - work.left) / (float)(kWinW + 16),
-                                    (work.bottom - work.top) / (float)(kWinH + 40)));
+    g_win.scale = lightapo::fit_ui_scale(dpi, static_cast<int>(work.right - work.left),
+                                         static_cast<int>(work.bottom - work.top), kWinW, kWinH,
+                                         16, 40);
     delete_fonts();
     g_win.font = make_font(14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
     g_win.small_font = make_font(11, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI");
