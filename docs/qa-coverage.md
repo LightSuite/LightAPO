@@ -50,9 +50,10 @@ windowless, reason) | **pending** (harness item feasible, not written).
 | Control | Code | Status |
 |---|---|---|
 | Back button / Esc | `paint_page_header`, VK_ESCAPE | tested `flow:main_nav#06` |
-| Switches: Start with Windows (`SETTINGS_ID_STARTUP`), Close to tray, Topmost, Start minimized, Remember position, Realtek popup, MPO, Update auto, Embedded windows | `WM_COMMAND 6001..6009` | pixels `render:settings/normal|needs-repair|checking|downloading|error|long-text`; click/toggle handlers = **pending** (no flow step; startup/MPO are DEV-walled, NC for real effect; MPO uses setup-created elevated tasks with UAC fallback) |
+| Switches: Desktop shortcut (`SETTINGS_ID_DESKTOP_SHORTCUT`), Start Menu shortcut (`SETTINGS_ID_STARTMENU_SHORTCUT`), Start with Windows (`SETTINGS_ID_STARTUP`), Close to tray, Topmost, Start minimized, Remember position, Realtek popup, MPO, Update auto, Embedded windows | `WM_COMMAND 6001..6011` | pixels `render:settings/normal|needs-repair|checking|downloading|error|long-text`; fake Desktop/Start Menu shortcut toggle create/remove `flow:settings_readiness#01`; other click/toggle handlers = **pending** (startup/MPO are DEV-walled, NC for real effect; MPO uses setup-created elevated tasks with UAC fallback) |
 | System readiness card: install/APO/audio service/render output summary + `Repair` | `collect_readiness_state`, `readiness_summary_line`, `readiness_detail_line`, `repair_installation` | pure state formatting `engine`; pixels `render:settings/normal|needs-repair`; fake click/DEV wall `flow:settings_readiness#01..02`; real repair/UAC = **NC** |
 | Updates & diagnostics card: `Check now` / `Download & Install`, progress, `Copy report` | `paint_settings`, `start_update_check`, `start_update_install`, `update_install_thread`, `handle_update_install_result` | state pixels `render:settings/checking|downloading|error|long-text`; fake click/progress/error `flow:settings_readiness#03`; release/asset URL + SHA-256 sidecar parsers `engine`; real network/download/install = **NC** in harness |
+| About & credits card: product + version, "Created by Daniel Khadour", MIT license, `LightAPO on GitHub` button (`open_about_link`, ShellExecute; DEV blocked) | `paint_settings`, `kAboutCardY`, `open_about_link` | pixels + text probes `render:settings/*` (`about credits`, `created by`, `github link`); DEV block + fake open `flow:settings_readiness#01..02`; real browser launch = **NC** |
 
 ## 3. Microphone page (`paint_microphone`)
 
@@ -166,7 +167,7 @@ windowless, reason) | **pending** (harness item feasible, not written).
 
 | Surface | Code | Status |
 |---|---|---|
-| Setup pages: Install options, Target folder, SYSTEM CHECK, progress, Done, Error, Uninstall confirm, Uninstall done | `render_setup.cpp` | pixels only `render:installer/options|target|done|uninstall|uninstall-done|error` (6 cases x 4 = 24 PNG); buttons/wizard clicks = **pending** (no flow harness for setup.exe) |
+| Setup pages: Install options (Desktop/Start Menu/Launch/Start with Windows checkboxes, off/preserve), Target folder, SYSTEM CHECK, progress, Done, Error, Uninstall confirm, Uninstall done | `render_setup.cpp` | pixels only `render:installer/options|target|done|uninstall|uninstall-done|error` (6 cases x 4 = 24 PNG); `test_installer.ps1` covers `-Startup`/`-NoStartup` flags and HKCU Run command; buttons/wizard clicks = **pending** (no flow harness for setup.exe) |
 | Real elevated install/uninstall, shortcuts, task creation, payload extraction | `setup.cpp`, scripts | **NC** in harness (UAC/install forbidden); `src\tests\test_installer.ps1`/`test_uninstaller.ps1` cover script helpers/parse; `test_setup.ps1` covers real install/uninstall incl. all-users shortcut, InstallLocation and MPO task checks |
 | APO DLL + COM registration / endpoint setup | `src\apo`, `scripts\install.ps1` | `com` exit 0 offline pipeline; real COM/endpoints = **NC** |
 

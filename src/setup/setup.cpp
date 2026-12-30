@@ -51,6 +51,7 @@ struct SetupOptions {
     bool no_desktop = false;
     bool no_startmenu = false;
     bool no_launch = false;
+    int startup = -1; // -1 = preserve existing, 1 = enable, 0 = disable
     bool relaunch = false;
     bool extract_only = false;
     std::wstring extract_dir;
@@ -120,6 +121,7 @@ enum HitId {
     HIT_OPT1 = 10,
     HIT_OPT2,
     HIT_OPT3,
+    HIT_OPT4,
     HIT_ALL = 20,
     HIT_SELECTED,
     HIT_DEVICE_BASE = 100
@@ -131,6 +133,7 @@ struct SetupState {
     bool opt_desktop = true;
     bool opt_start_menu = true;
     bool opt_launch = true;
+    bool opt_startup = false;
     bool opt_remove_data = false;
     bool installed_before = false;
     bool install_ok = false;
@@ -152,7 +155,7 @@ struct SetupState {
     int ch = 0;
     HICON icon = nullptr;
     RECT rc_audio_card{}, rc_status{};
-    RECT rc_opt1{}, rc_opt2{}, rc_opt3{};
+    RECT rc_opt1{}, rc_opt2{}, rc_opt3{}, rc_opt4{};
     RECT rc_all{}, rc_selected{}, rc_list{};
     RECT rc_primary{}, rc_secondary{}, rc_back{};
     int s(int v) const { return MulDiv(v, dpi, 96); }
@@ -237,6 +240,26 @@ static std::wstring module_path()
 static bool file_exists(const std::wstring& path)
 {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+static bool startup_run_present()
+{
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_render)
+        return false;
+#endif
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      0, KEY_READ, &key) != ERROR_SUCCESS)
+        return false;
+    wchar_t buf[1024];
+    DWORD size = sizeof(buf), type = 0;
+    bool present = false;
+    if (RegQueryValueExW(key, L"LightAPO", nullptr, &type, (BYTE*)buf, &size) == ERROR_SUCCESS &&
+        type == REG_SZ && size > sizeof(wchar_t))
+        present = true;
+    RegCloseKey(key);
+    return present;
 }
 
 static bool ensure_dir(const std::wstring& dir)
@@ -977,7 +1000,7 @@ static void layout_setup(SetupState& st)
     const int pad = st.s(24);
     const int left = pad;
     const int right = st.cw - pad;
-    const int by = st.s(340);
+    const int by = st.s(368);
     const int bh = st.s(32);
     const int bw = st.s(116);
     st.rc_primary = RECT{ right - bw, by, right, by + bh };
@@ -985,15 +1008,17 @@ static void layout_setup(SetupState& st)
                             st.rc_primary.left - st.s(8), by + bh };
     st.rc_back = RECT{ left, by, left + st.s(96), by + bh };
     st.rc_audio_card = RECT{ left, st.s(116), right, st.s(178) };
-    st.rc_status = RECT{ left, st.s(320), right, st.s(338) };
+    st.rc_status = RECT{ left, st.s(346), right, st.s(366) };
     st.rc_opt1 = RECT{ left, st.s(242), right, st.s(264) };
     st.rc_opt2 = RECT{ left, st.s(268), right, st.s(290) };
     st.rc_opt3 = RECT{ left, st.s(294), right, st.s(316) };
+    st.rc_opt4 = RECT{ left, st.s(320), right, st.s(342) };
     st.rc_all = RECT{ left, st.s(138), right, st.s(184) };
     st.rc_selected = RECT{ left, st.s(184), right, st.s(230) };
-    st.rc_list = RECT{ left, st.s(258), right, st.s(332) };
+    st.rc_list = RECT{ left, st.s(258), right, st.s(360) };
     if (st.page == SetupPage::UninstallConfirm) {
         st.rc_opt1 = RECT{ left, st.s(170), right, st.s(192) };
+        st.rc_status = RECT{ left, st.s(224), right, st.s(242) };
     }
 }
 
@@ -1037,6 +1062,7 @@ static int hit_test(SetupState& st, POINT pt)
         if (rect_in(st.rc_opt1, pt)) return HIT_OPT1;
         if (rect_in(st.rc_opt2, pt)) return HIT_OPT2;
         if (rect_in(st.rc_opt3, pt)) return HIT_OPT3;
+        if (rect_in(st.rc_opt4, pt)) return HIT_OPT4;
     } else if (st.page == SetupPage::UninstallConfirm) {
         if (rect_in(st.rc_opt1, pt)) return HIT_OPT1;
     } else if (st.page == SetupPage::Target) {
@@ -1222,6 +1248,7 @@ static void paint_install_options(HDC dc, SetupState& st)
     paint_checkbox(dc, st, st.rc_opt1, L"Create a Desktop shortcut", st.opt_desktop);
     paint_checkbox(dc, st, st.rc_opt2, L"Create a Start Menu shortcut", st.opt_start_menu);
     paint_checkbox(dc, st, st.rc_opt3, L"Launch LightAPO after installing", st.opt_launch);
+    paint_checkbox(dc, st, st.rc_opt4, L"Start with Windows (minimized to tray)", st.opt_startup);
     paint_status(dc, st, st.rc_status);
 
     paint_button(dc, st, st.rc_secondary, L"Cancel", false,
@@ -1488,6 +1515,7 @@ static std::wstring build_install_args(const SetupState& st)
         args += L" -NoDesktop";
     if (!st.opt_start_menu)
         args += L" -NoStartMenu";
+    args += st.opt_startup ? L" -Startup" : L" -NoStartup";
     return args;
 }
 
@@ -1638,8 +1666,9 @@ static void start_auto(SetupState& st)
 }
 
 static std::wstring build_child_flags(bool uninstall, bool remove_data, bool no_desktop,
-                                      bool no_startmenu, bool no_launch, bool self_delete,
-                                      const std::wstring& target, const std::wstring& guid)
+                                      bool no_startmenu, bool no_launch, int startup,
+                                      bool self_delete, const std::wstring& target,
+                                      const std::wstring& guid)
 {
     std::wstring flags;
     if (uninstall)
@@ -1657,6 +1686,10 @@ static std::wstring build_child_flags(bool uninstall, bool remove_data, bool no_
             flags += L" --no-startmenu";
         if (no_launch)
             flags += L" --no-launch";
+        if (startup == 1)
+            flags += L" --startup";
+        else if (startup == 0)
+            flags += L" --no-startup";
     }
     if (self_delete)
         flags += L" --self-delete";
@@ -1684,7 +1717,7 @@ static void start_uninstall_action(SetupState& st)
             return;
         }
         std::wstring args = build_child_flags(true, st.opt_remove_data, false, false, false,
-                                              true, L"", L"");
+                                              -1, true, L"", L"");
         wchar_t wait[64];
         swprintf_s(wait, 64, L" --wait-pid %lu", GetCurrentProcessId());
         args += wait;
@@ -1713,7 +1746,7 @@ static void start_install_action(SetupState& st)
     if (!is_admin()) {
         std::wstring args = L"--auto-install";
         args += build_child_flags(false, false, !st.opt_desktop, !st.opt_start_menu,
-                                  !st.opt_launch, false,
+                                  !st.opt_launch, st.opt_startup ? 1 : 0, false,
                                   st.target_all ? L"all" : L"selected",
                                   st.target_all ? L"" : st.target_guid);
         if (!elevate_and_relaunch(args)) {
@@ -1866,6 +1899,11 @@ static LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
+            if (hit == HIT_OPT4) {
+                st->opt_startup = !st->opt_startup;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (hit == HIT_PRIMARY) {
                 refresh_audio(*st);
                 st->page = SetupPage::Target;
@@ -1949,6 +1987,10 @@ static SetupOptions parse_options()
             o.no_startmenu = true;
         else if (wcscmp(a, L"--no-launch") == 0)
             o.no_launch = true;
+        else if (wcscmp(a, L"--startup") == 0)
+            o.startup = 1;
+        else if (wcscmp(a, L"--no-startup") == 0)
+            o.startup = 0;
         else if (wcscmp(a, L"--relaunch") == 0)
             o.relaunch = true;
         else if (wcscmp(a, L"--extract") == 0 && i + 1 < argc) {
@@ -1995,8 +2037,12 @@ static int do_quiet_install()
         return 1;
     }
     close_running_app();
-    int rc = run_script(tmp + L"\\scripts\\install.ps1",
-                        L" -Target all", tmp);
+    std::wstring args = L" -Target all";
+    if (g_opt.startup == 1)
+        args += L" -Startup";
+    else if (g_opt.startup == 0)
+        args += L" -NoStartup";
+    int rc = run_script(tmp + L"\\scripts\\install.ps1", args, tmp);
     if (rc != 0) {
         remove_tree(tmp);
         return rc;
@@ -2153,7 +2199,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
                 return 1;
             }
             std::wstring args = build_child_flags(true, g_opt.remove_data, false, false, false,
-                                                  true, L"", L"");
+                                                  -1, true, L"", L"");
             wchar_t wait[64];
             swprintf_s(wait, 64, L" --wait-pid %lu", GetCurrentProcessId());
             args += wait;
@@ -2183,7 +2229,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     if (st->dpi < 96)
         st->dpi = 96;
     st->cw = st->s(560);
-    st->ch = st->s(396);
+    st->ch = st->s(424);
     st->fonts = make_setup_fonts(st->dpi);
     st->icon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, st->s(44), st->s(44),
                                  LR_DEFAULTCOLOR);
@@ -2192,6 +2238,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     st->opt_desktop = !g_opt.no_desktop;
     st->opt_start_menu = !g_opt.no_startmenu;
     st->opt_launch = !g_opt.no_launch;
+    st->opt_startup = g_opt.startup >= 0
+                          ? g_opt.startup == 1
+                          : (st->installed_before && startup_run_present());
     st->opt_remove_data = g_opt.remove_data;
     if (!g_opt.target_mode.empty() && _wcsicmp(g_opt.target_mode.c_str(), L"selected") == 0 &&
         !g_opt.target_guid.empty()) {

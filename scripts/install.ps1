@@ -2,7 +2,9 @@ param(
     [string]$Target = "all",
     [string]$TargetEndpoint = "",
     [switch]$NoDesktop,
-    [switch]$NoStartMenu
+    [switch]$NoStartMenu,
+    [switch]$Startup,
+    [switch]$NoStartup
 )
 
 $ErrorActionPreference = "Stop"
@@ -453,6 +455,19 @@ if (-not $NoStartMenu) {
     $programsCommon = [Environment]::GetFolderPath("CommonPrograms")
     if (-not $programsCommon) { $programsCommon = [Environment]::GetFolderPath("Programs") }
     New-LightApoShortcut $programsCommon "Start menu (all users)"
+}
+
+# HKCU Run entry for the current user; omitted preserves existing state on update.
+$runKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+if ($Startup) {
+    if (-not (Test-Path $runKeyPath)) { New-Item -Path $runKeyPath -Force | Out-Null }
+    Set-ItemProperty -Path $runKeyPath -Name "LightAPO" -Value "`"$exePath`" --minimized"
+    Write-Output "Start with Windows: enabled"
+} elseif ($NoStartup) {
+    if (Test-Path $runKeyPath) {
+        Remove-ItemProperty -Path $runKeyPath -Name "LightAPO" -ErrorAction SilentlyContinue
+    }
+    Write-Output "Start with Windows: disabled"
 }
 
 # One-time elevated MPO tasks: fixed installed exe path + fixed arguments, so the

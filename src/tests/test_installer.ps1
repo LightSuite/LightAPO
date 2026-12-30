@@ -49,6 +49,8 @@ try {
            $installText -match 'CommonPrograms' -and
            $installText -match 'LightEQ\.lnk') "all-users shortcuts and legacy cleanup are present"
     Check ($installText -match 'Set-RegistryValue "SOFTWARE\\LightAPO" "InstallLocation"') "install.ps1 records InstallLocation"
+    Check ($installText -match '\[switch\]\$Startup' -and $installText -match '\[switch\]\$NoStartup' -and
+           $installText -match '--minimized') "install.ps1 supports opt-in HKCU Run startup with --minimized"
 } finally {
     & cmd /c rmdir "$legacy\profiles" | Out-Null
     & cmd /c rmdir "$legacy\history\Jazz" | Out-Null

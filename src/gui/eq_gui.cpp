@@ -84,6 +84,8 @@ enum {
     SETTINGS_ID_MPO = 6007,
     SETTINGS_ID_UPDATE_AUTO = 6008,
     SETTINGS_ID_EMBEDDED_WINDOWS = 6009,
+    SETTINGS_ID_DESKTOP_SHORTCUT = 6010,
+    SETTINGS_ID_STARTMENU_SHORTCUT = 6011,
     FORMAT_ID_BASE = 8000,
     JACK_ROLE_ID_BASE = 8100,
     REC_SOURCE_ID_BASE = 8200,
@@ -152,7 +154,7 @@ static const int kBackT = 23;
 static const int kBackR = 928;
 static const int kBackB = 53;
 static const int kReadyCardY = 78;
-static const int kReadyCardH = 112;
+static const int kReadyCardH = 104;
 static const int kMicNavL = 588;
 static const int kMicNavT = 116;
 static const int kMicNavR = 692;
@@ -165,35 +167,41 @@ static const int kRepairBtnL = 812;
 static const int kRepairBtnT = 116;
 static const int kRepairBtnR = 916;
 static const int kRepairBtnB = 152;
-static const int kSetCardY = 198;
-static const int kSetCardH = 418;
+static const int kSetCardY = 190;
+static const int kSetCardH = 374;
 static const int kSetRowX = 28;
-static const int kSetRowY = 200;
+static const int kSetRowY = 190;
 static const int kSetRowW = 904;
-static const int kSetRowH = 46;
-static const int kSetRowCount = 9;
-static const int kPresetCardY = 624;
-static const int kPresetCardH = 92;
+static const int kSetRowH = 34;
+static const int kSetRowCount = 11;
+static const int kPresetCardY = 572;
+static const int kPresetCardH = 80;
 static const int kScopeL = 556;
-static const int kScopeT = 654;
+static const int kScopeT = 602;
 static const int kScopeR = 916;
-static const int kScopeB = 690;
+static const int kScopeB = 638;
 static const int kScopeSegL[3] = { 558, 632, 746 };
 static const int kScopeSegR[3] = { 630, 744, 914 };
-static const int kUpdateCardY = 724;
-static const int kUpdateCardH = 90;
+static const int kUpdateCardY = 660;
+static const int kUpdateCardH = 84;
 static const int kUpdateBtnL = 592;
-static const int kUpdateBtnT = 749;
+static const int kUpdateBtnT = 685;
 static const int kUpdateBtnR = 748;
-static const int kUpdateBtnB = 789;
+static const int kUpdateBtnB = 725;
 static const int kDiagBtnL = 756;
-static const int kDiagBtnT = 749;
+static const int kDiagBtnT = 685;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 789;
+static const int kDiagBtnB = 725;
 static const int kUpdateProgressL = 44;
-static const int kUpdateProgressT = 794;
+static const int kUpdateProgressT = 730;
 static const int kUpdateProgressR = 536;
-static const int kUpdateProgressB = 800;
+static const int kUpdateProgressB = 736;
+static const int kAboutCardY = 752;
+static const int kAboutCardH = 64;
+static const int kAboutLinkL = 744;
+static const int kAboutLinkT = kAboutCardY + 16;
+static const int kAboutLinkR = 916;
+static const int kAboutLinkB = kAboutCardY + 48;
 
 // Microphone page layout.
 static const int kMicVolCardY = 78;
@@ -357,6 +365,8 @@ static bool g_repair_btn_hover = false;
 static bool g_repair_btn_pressed = false;
 static bool g_diag_btn_hover = false;
 static bool g_diag_btn_pressed = false;
+static bool g_about_link_hover = false;
+static bool g_about_link_pressed = false;
 static ReadinessState g_cached_readiness;
 static bool g_readiness_valid = false;
 static int g_preset_scope = kPresetScopeMixer;
@@ -641,6 +651,11 @@ static bool point_in_diag_button(int x, int y)
     return point_in(x, y, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB);
 }
 
+static bool point_in_about_link(int x, int y)
+{
+    return point_in(x, y, kAboutLinkL, kAboutLinkT, kAboutLinkR, kAboutLinkB);
+}
+
 static int scope_segment_at(int x, int y)
 {
     if (y < kScopeT + 2 || y >= kScopeB - 2)
@@ -808,6 +823,8 @@ static void reset_page_interaction()
     g_repair_btn_pressed = false;
     g_diag_btn_hover = false;
     g_diag_btn_pressed = false;
+    g_about_link_hover = false;
+    g_about_link_pressed = false;
     g_scope_hover = -1;
     g_scope_pressed = -1;
 }
@@ -1981,8 +1998,143 @@ static void set_startup_enabled(HWND hwnd, bool enable)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
+#ifdef LIGHTAPO_TEST_RENDER
+static bool g_fake_shortcut_desktop = false;
+static bool g_fake_shortcut_start_menu = false;
+#endif
+
+static std::wstring shortcut_path(int csidl, const wchar_t* leaf)
+{
+    wchar_t dir[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(nullptr, csidl, nullptr, 0, dir)))
+        return std::wstring();
+    return std::wstring(dir) + L"\\" + leaf;
+}
+
+static std::wstring shortcut_user_path(bool desktop)
+{
+    return shortcut_path(desktop ? CSIDL_DESKTOPDIRECTORY : CSIDL_PROGRAMS, L"LightAPO.lnk");
+}
+
+static std::wstring shortcut_common_path(bool desktop)
+{
+    return shortcut_path(desktop ? CSIDL_COMMON_DESKTOPDIRECTORY : CSIDL_COMMON_PROGRAMS,
+                         L"LightAPO.lnk");
+}
+
+static bool shortcut_file_exists(const std::wstring& path)
+{
+    return !path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+static bool shortcut_exists(bool desktop)
+{
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode)
+        return desktop ? g_fake_shortcut_desktop : g_fake_shortcut_start_menu;
+#endif
+    if (lighteq_dev_mode())
+        return false;
+    return shortcut_file_exists(shortcut_user_path(desktop)) ||
+           shortcut_file_exists(shortcut_common_path(desktop));
+}
+
+static bool create_shortcut_file(const std::wstring& lnk)
+{
+    if (lnk.empty())
+        return false;
+    wchar_t exe[MAX_PATH];
+    if (GetModuleFileNameW(nullptr, exe, MAX_PATH) == 0)
+        return false;
+    std::wstring dir(exe);
+    size_t slash = dir.find_last_of(L'\\');
+    if (slash != std::wstring::npos)
+        dir.resize(slash);
+    HRESULT ci = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW* link = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_IShellLinkW, reinterpret_cast<void**>(&link));
+    bool ok = false;
+    if (SUCCEEDED(hr) && link) {
+        link->SetPath(exe);
+        link->SetWorkingDirectory(dir.c_str());
+        link->SetDescription(L"LightAPO");
+        link->SetIconLocation(exe, 0);
+        IPersistFile* file = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file))) &&
+            file) {
+            ok = SUCCEEDED(file->Save(lnk.c_str(), TRUE));
+            file->Release();
+        }
+        link->Release();
+    }
+    if (SUCCEEDED(ci))
+        CoUninitialize();
+    return ok;
+}
+
+static bool delete_shortcut_file(const std::wstring& path)
+{
+    if (path.empty())
+        return true;
+    if (DeleteFileW(path.c_str()))
+        return true;
+    DWORD err = GetLastError();
+    return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+}
+
+static void set_shortcut_enabled(bool desktop, bool enable)
+{
+    const char* name = desktop ? "Desktop shortcut" : "Start Menu shortcut";
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        if (desktop)
+            g_fake_shortcut_desktop = enable;
+        else
+            g_fake_shortcut_start_menu = enable;
+        set_status(enable ? (desktop ? "Desktop shortcut enabled" : "Start Menu shortcut enabled")
+                          : (desktop ? "Desktop shortcut disabled" : "Start Menu shortcut disabled"));
+        return;
+    }
+#endif
+    if (lighteq_dev_mode()) {
+        set_status("Shortcuts are disabled in DEV builds");
+        return;
+    }
+    if (enable) {
+        if (create_shortcut_file(shortcut_user_path(desktop)))
+            set_status(desktop ? "Desktop shortcut enabled" : "Start Menu shortcut enabled");
+        else
+            set_status(desktop ? "Could not create Desktop shortcut"
+                               : "Could not create Start Menu shortcut");
+        return;
+    }
+    delete_shortcut_file(shortcut_user_path(desktop));
+    const std::wstring common = shortcut_common_path(desktop);
+    delete_shortcut_file(common);
+    if (shortcut_file_exists(common)) {
+        set_status("Run Setup as administrator to remove the all-users shortcut");
+        return;
+    }
+    if (shortcut_file_exists(shortcut_user_path(desktop))) {
+        set_status(desktop ? "Could not remove Desktop shortcut"
+                           : "Could not remove Start Menu shortcut");
+        return;
+    }
+    set_status(desktop ? "Desktop shortcut disabled" : "Start Menu shortcut disabled");
+    (void)name;
+}
+
 static void save_window_position(HWND hwnd)
 {
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (GetWindowPlacement(hwnd, &wp)) {
+        reg_set_dword(L"WindowX", (DWORD)(LONG)wp.rcNormalPosition.left);
+        reg_set_dword(L"WindowY", (DWORD)(LONG)wp.rcNormalPosition.top);
+        reg_set_dword(L"WindowMaximized", IsZoomed(hwnd) ? 1 : 0);
+        return;
+    }
     RECT rc;
     if (!GetWindowRect(hwnd, &rc))
         return;
@@ -2342,6 +2494,8 @@ static bool setting_is_on(int id)
     case SETTINGS_ID_REALTEK_POPUP: return g_realtek_detected && rtk_popup_disabled();
     case SETTINGS_ID_MPO: return mpo_disabled();
     case SETTINGS_ID_STARTUP: return is_startup_enabled();
+    case SETTINGS_ID_DESKTOP_SHORTCUT: return shortcut_exists(true);
+    case SETTINGS_ID_STARTMENU_SHORTCUT: return shortcut_exists(false);
     case SETTINGS_ID_CLOSE_TRAY: return reg_get_dword(L"MinimizeOnClose", 1) != 0;
     case SETTINGS_ID_TOPMOST: return reg_get_dword(L"AlwaysOnTop", 0) != 0;
     case SETTINGS_ID_START_MIN: return reg_get_dword(L"StartMinimized", 0) != 0;
@@ -2376,6 +2530,10 @@ static void toggle_setting(HWND hwnd, int id)
         }
     } else if (id == SETTINGS_ID_STARTUP) {
         set_startup_enabled(hwnd, !is_startup_enabled());
+    } else if (id == SETTINGS_ID_DESKTOP_SHORTCUT) {
+        set_shortcut_enabled(true, !shortcut_exists(true));
+    } else if (id == SETTINGS_ID_STARTMENU_SHORTCUT) {
+        set_shortcut_enabled(false, !shortcut_exists(false));
     } else if (id == SETTINGS_ID_CLOSE_TRAY) {
         g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) == 0;
         reg_set_dword(L"MinimizeOnClose", g_minimize_on_close ? 1 : 0);
@@ -3312,6 +3470,26 @@ static void open_update_url()
 }
 
 #ifdef LIGHTAPO_TEST_RENDER
+static int g_test_about_link_opens = 0;
+#endif
+
+static void open_about_link()
+{
+    if (lighteq_dev_mode()) {
+        set_status("Links are disabled in DEV builds");
+        return;
+    }
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_flow_mode) {
+        g_test_about_link_opens++;
+        return;
+    }
+#endif
+    ShellExecuteW(nullptr, L"open", L"https://github.com/LightSuite/LightAPO", nullptr, nullptr,
+                  SW_SHOWNORMAL);
+}
+
+#ifdef LIGHTAPO_TEST_RENDER
 static bool g_fake_readiness_enabled = false;
 static ReadinessState g_fake_readiness;
 static int g_test_repair_launches = 0;
@@ -3958,11 +4136,47 @@ static void unsilence(HWND hwnd)
     lightlink_publish_state();
 }
 
+static void bring_window_to_front(HWND hwnd)
+{
+    if (!hwnd)
+        return;
+    if (IsIconic(hwnd))
+        ShowWindow(hwnd, SW_RESTORE);
+    else
+        ShowWindow(hwnd, SW_SHOW);
+    DWORD fg_tid = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+    DWORD target_tid = GetWindowThreadProcessId(hwnd, nullptr);
+    DWORD self_tid = GetCurrentThreadId();
+    bool attach_fg = fg_tid && fg_tid != self_tid && AttachThreadInput(self_tid, fg_tid, TRUE);
+    bool attach_target = target_tid && target_tid != self_tid && target_tid != fg_tid &&
+                         AttachThreadInput(self_tid, target_tid, TRUE);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    const bool topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    if (topmost) {
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    } else {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    SwitchToThisWindow(hwnd, TRUE);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    if (attach_target)
+        AttachThreadInput(self_tid, target_tid, FALSE);
+    if (attach_fg)
+        AttachThreadInput(self_tid, fg_tid, FALSE);
+}
+
 static void tray_show_window(HWND hwnd)
 {
     unsilence(hwnd);
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd);
+    bring_window_to_front(hwnd);
 }
 
 static void tray_open_update(HWND hwnd)
@@ -4036,7 +4250,6 @@ static void tray_open_recordings(HWND hwnd)
 
 static void tray_open_settings(HWND hwnd)
 {
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     g_view = 1;
     reset_page_interaction();
     refresh_settings_cache();
@@ -4044,7 +4257,7 @@ static void tray_open_settings(HWND hwnd)
     maybe_auto_update_check(hwnd);
     set_status("");
     InvalidateRect(hwnd, nullptr, FALSE);
-    SetForegroundWindow(hwnd);
+    bring_window_to_front(hwnd);
 }
 
 static void tray_toggle_record(HWND hwnd)
@@ -4899,6 +5112,8 @@ static void draw_card_rect(HDC dc, int x, int y, int w, int h)
 static const int kSettingIds[kSetRowCount] = {
     SETTINGS_ID_REALTEK_POPUP,
     SETTINGS_ID_MPO,
+    SETTINGS_ID_DESKTOP_SHORTCUT,
+    SETTINGS_ID_STARTMENU_SHORTCUT,
     SETTINGS_ID_STARTUP,
     SETTINGS_ID_CLOSE_TRAY,
     SETTINGS_ID_TOPMOST,
@@ -4911,6 +5126,8 @@ static const int kSettingIds[kSetRowCount] = {
 static const char* kSettingLabels[kSetRowCount] = {
     "Disable front panel popup dialog",
     "Disable MPO (Multi-Plane Overlay)",
+    "Desktop shortcut",
+    "Start Menu shortcut",
     "Start with Windows (minimized)",
     "Minimize to tray on close",
     "Always on top",
@@ -4923,6 +5140,8 @@ static const char* kSettingLabels[kSetRowCount] = {
 static const char* kSettingDescs[kSetRowCount] = {
     "Realtek audio: keep front and rear outputs active without the jack popup.",
     "Sets Dwm OverlayTestMode = 5. Restart Windows to apply.",
+    "Create a Shortcut on your Desktop for the current user.",
+    "Create a Shortcut in your Start Menu for the current user.",
     "Launch LightAPO to the system tray when you sign in.",
     "Closing the window keeps LightAPO running in the tray.",
     "Keep the LightAPO window above other windows.",
@@ -5026,12 +5245,12 @@ static void paint_settings(HDC dc)
         const char* desc = kSettingDescs[i];
         if (disabled)
             desc = "Realtek audio driver not detected.";
-        draw_text(dc, kSettingLabels[i], 44, ry + 5, 800, 18,
+        draw_text(dc, kSettingLabels[i], 44, ry + 1, 800, 17,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
-        draw_text(dc, desc, 44, ry + 24, 800, 16,
+        draw_text(dc, desc, 44, ry + 18, 800, 16,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
-        draw_switch(dc, 880, ry + 13, on, disabled);
+        draw_switch(dc, 880, ry + (kSetRowH - 20) / 2, on, disabled);
 
         if (i < kSetRowCount - 1) {
             fill_round(dc, 44, (float)(ry + kSetRowH - 1), 920, (float)(ry + kSetRowH),
@@ -5164,6 +5383,19 @@ static void paint_settings(HDC dc)
                       g_update_btn_hover, g_update_btn_pressed, update_button_disabled());
     draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
                       g_diag_btn_hover, g_diag_btn_pressed, false);
+
+    // About & credits card.
+    draw_card_rect(dc, kCardX, kAboutCardY, kCardW, kAboutCardH);
+    draw_text(dc, "About & credits", 44, kAboutCardY + 6, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "LightAPO " LIGHTAPO_VERSION_ANSI " - System-wide audio equalizer", 44,
+              kAboutCardY + 22, 680, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+              g_theme.text);
+    draw_text(dc, "Created by Daniel Khadour  |  MIT License", 44, kAboutCardY + 42, 680, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_plain_button(dc, kAboutLinkL, kAboutLinkT, kAboutLinkR, kAboutLinkB,
+                      "LightAPO on GitHub", g_about_link_hover, g_about_link_pressed,
+                      lighteq_dev_mode());
 }
 
 static void paint_microphone(HDC dc)
@@ -7199,8 +7431,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_LBUTTONDBLCLK:
             KillTimer(hwnd, TIMER_TRAY_CLICK);
             g_last_tray_dblclick = GetTickCount();
-            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-            SetForegroundWindow(hwnd);
+            tray_show_window(hwnd);
             break;
         case WM_RBUTTONUP:
         case WM_CONTEXTMENU:
@@ -7293,6 +7524,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_diag_btn_hover = true;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (point_in_about_link(x, y) && !lighteq_dev_mode()) {
+                    g_about_link_pressed = true;
+                    g_about_link_hover = true;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 } else if (scope_segment_at(x, y) >= 0) {
                     g_scope_pressed = scope_segment_at(x, y);
                     g_scope_hover = g_scope_pressed;
@@ -7380,6 +7616,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         g_diag_btn_hover = over;
                         changed = true;
                     }
+                } else if (g_about_link_pressed) {
+                    bool over = point_in_about_link(x, y);
+                    if (over != g_about_link_hover) {
+                        g_about_link_hover = over;
+                        changed = true;
+                    }
                 } else if (g_scope_pressed >= 0) {
                     int seg = scope_segment_at(x, y);
                     int hover = seg == g_scope_pressed ? seg : -1;
@@ -7400,15 +7642,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     bool uh = point_in_update_button(x, y) && !update_button_disabled();
                     bool rh = point_in_repair_button(x, y) && !lighteq_dev_mode();
                     bool dh = point_in_diag_button(x, y);
+                    bool lh = point_in_about_link(x, y) && !lighteq_dev_mode();
                     int sh = scope_segment_at(x, y);
                     if (bh != g_back_hover || hr != g_hover_setting || uh != g_update_btn_hover ||
                         rh != g_repair_btn_hover || dh != g_diag_btn_hover ||
-                        sh != g_scope_hover || mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
+                        lh != g_about_link_hover || sh != g_scope_hover ||
+                        mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
                         g_back_hover = bh;
                         g_hover_setting = hr;
                         g_update_btn_hover = uh;
                         g_repair_btn_hover = rh;
                         g_diag_btn_hover = dh;
+                        g_about_link_hover = lh;
                         g_scope_hover = sh;
                         g_mic_nav_hover = mh;
                         g_conn_nav_hover = ch;
@@ -7526,6 +7771,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_repair_btn_pressed = false;
         g_diag_btn_hover = false;
         g_diag_btn_pressed = false;
+        g_about_link_hover = false;
+        g_about_link_pressed = false;
         g_scope_hover = -1;
         g_scope_pressed = -1;
         g_mic_nav_hover = false;
@@ -7639,6 +7886,16 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             set_status("Could not copy diagnostics");
                         }
                     }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_about_link_pressed) {
+                    g_about_link_pressed = false;
+                    bool click = point_in_about_link(x, y) && !lighteq_dev_mode();
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click)
+                        open_about_link();
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
@@ -7814,6 +8071,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_repair_btn_pressed = false;
                 g_diag_btn_hover = false;
                 g_diag_btn_pressed = false;
+                g_about_link_hover = false;
+                g_about_link_pressed = false;
                 refresh_settings_cache();
                 refresh_readiness();
                 maybe_auto_update_check(hwnd);
@@ -8547,19 +8806,32 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     int x = work.left + (work.right - work.left - size.cx) / 2;
     int y = work.top + (work.bottom - work.top - size.cy) / 2;
     SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    bool start_maximized = false;
     if (g_remember_pos) {
         DWORD wx = reg_get_dword(L"WindowX", 0xFFFFFFFF);
         DWORD wy = reg_get_dword(L"WindowY", 0xFFFFFFFF);
-        if (wx != 0xFFFFFFFF && wy != 0xFFFFFFFF)
-            SetWindowPos(hwnd, nullptr, (int)(LONG)wx, (int)(LONG)wy, 0, 0,
+        if (wx != 0xFFFFFFFF && wy != 0xFFFFFFFF) {
+            int rx = (int)(LONG)wx;
+            int ry = (int)(LONG)wy;
+            if (rx + size.cx > work.right)
+                rx = work.right - size.cx;
+            if (rx < work.left)
+                rx = work.left;
+            if (ry + size.cy > work.bottom)
+                ry = work.bottom - size.cy;
+            if (ry < work.top)
+                ry = work.top;
+            SetWindowPos(hwnd, nullptr, rx, ry, 0, 0,
                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        start_maximized = reg_get_dword(L"WindowMaximized", 0) != 0;
     }
     if (g_always_on_top)
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     apply_title_bar(hwnd);
 
-    ShowWindow(hwnd, start_hidden ? SW_HIDE : show);
+    ShowWindow(hwnd, start_hidden ? SW_HIDE : (start_maximized ? SW_MAXIMIZE : show));
     if (!start_hidden)
         UpdateWindow(hwnd);
 

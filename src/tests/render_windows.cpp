@@ -172,9 +172,12 @@ bool apply_case(const wchar_t* screen, const wchar_t* name)
         g_update_auto = true;
         g_embedded_windows = false;
         g_fake_settings_enabled = true;
-        // start, close-tray, topmost, start-min, remember, realtek-popup, mpo, update-auto, embedded
-        const bool fake[9] = { true, true, false, false, true, false, false, true, false };
-        for (int i = 0; i < 9; ++i)
+        // Indexed by id - SETTINGS_ID_STARTUP: startup, close-tray, topmost,
+        // start-min, remember, realtek-popup, mpo, update-auto, embedded,
+        // desktop-shortcut, startmenu-shortcut.
+        const bool fake[11] = { true, true, false, false, true, false, false, true, false,
+                                true, true };
+        for (int i = 0; i < 11; ++i)
             g_fake_settings[i] = fake[i];
         if (wcscmp(name, L"normal") == 0)
             return true;
@@ -670,9 +673,14 @@ std::vector<RenderLabelProbe> expected_labels(const wchar_t* screen, const wchar
         add(L"system readiness", 44, 86, 200, 102);
         add(L"readiness status", 44, 106, 400, 124);
         add(L"readiness detail", 44, 132, 400, 146);
-        add(L"updates card", 44, 732, 250, 748);
-        add(L"update status", 44, 750, 400, 772);
-        add(L"copy report", 770, 770, 902, 792);
+        add(L"desktop shortcut", 44, 259, 280, 276);
+        add(L"start menu shortcut", 44, 293, 280, 310);
+        add(L"updates card", 44, 668, 250, 684);
+        add(L"update status", 44, 686, 400, 708);
+        add(L"copy report", 770, 690, 902, 720);
+        add(L"about credits", 44, 758, 250, 774);
+        add(L"created by", 44, 794, 400, 810);
+        add(L"github link", 750, 768, 910, 792);
         return v;
     }
     if (wcscmp(screen, L"microphone") == 0) {

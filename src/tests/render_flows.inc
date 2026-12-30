@@ -179,9 +179,13 @@ static void flow_reset_all(bool dev = true)
     g_clip_hover = g_clip_pressed = false;
     g_update_btn_hover = g_update_btn_pressed = false;
     g_diag_btn_hover = g_diag_btn_pressed = false;
+    g_about_link_hover = g_about_link_pressed = false;
+    g_test_about_link_opens = 0;
     g_scope_hover = g_scope_pressed = -1;
     g_hover_setting = g_pressed_setting = -1;
     g_back_hover = g_back_pressed = false;
+    g_fake_shortcut_desktop = false;
+    g_fake_shortcut_start_menu = false;
     g_mic_nav_hover = g_mic_nav_pressed = false;
     g_conn_nav_hover = g_conn_nav_pressed = false;
     g_update_auto = false;
@@ -311,9 +315,14 @@ static std::vector<RenderLabelProbe> probes_settings()
     add(L"system readiness", 44, 86, 200, 102);
     add(L"readiness status", 44, 106, 400, 124);
     add(L"readiness detail", 44, 132, 400, 146);
-    add(L"updates card", 44, 732, 250, 748);
-    add(L"update status", 44, 750, 400, 772);
-    add(L"copy report", 770, 770, 902, 792);
+    add(L"desktop shortcut", 44, 259, 280, 276);
+    add(L"start menu shortcut", 44, 293, 280, 310);
+    add(L"updates card", 44, 668, 250, 684);
+    add(L"update status", 44, 686, 400, 708);
+    add(L"copy report", 770, 690, 902, 720);
+    add(L"about credits", 44, 758, 250, 774);
+    add(L"created by", 44, 794, 400, 810);
+    add(L"github link", 750, 768, 910, 792);
     return v;
 }
 
@@ -788,6 +797,15 @@ static void flow_settings_readiness(const std::wstring& out, FlowSummary& sum)
                  UX_EXPECT(rep, g_view == 1, "Settings opens");
                  UX_EXPECT(rep, readiness_all_ok(readiness_snapshot()),
                            "fake readiness reports all checks passed");
+                 const int row_x = 400;
+                 const int desktop_y = kSetRowY + 2 * kSetRowH + kSetRowH / 2;
+                 flow_main_click(row_x, desktop_y);
+                 UX_EXPECT(rep, g_fake_shortcut_desktop, "Desktop shortcut toggle creates user shortcut");
+                 const int startmenu_y = kSetRowY + 3 * kSetRowH + kSetRowH / 2;
+                 flow_main_click(row_x, startmenu_y);
+                 UX_EXPECT(rep, g_fake_shortcut_start_menu, "Start Menu shortcut toggle creates user shortcut");
+                 flow_main_click(row_x, desktop_y);
+                 UX_EXPECT(rep, !g_fake_shortcut_desktop, "Desktop shortcut toggle removes user shortcut");
                  flow_main_click((kRepairBtnL + kRepairBtnR) / 2,
                                  (kRepairBtnT + kRepairBtnB) / 2);
                  UX_EXPECT(rep, g_test_repair_launches == 0, "DEV blocks repair launch");
@@ -795,6 +813,10 @@ static void flow_settings_readiness(const std::wstring& out, FlowSummary& sum)
                                  (kUpdateBtnT + kUpdateBtnB) / 2);
                  UX_EXPECT(rep, g_test_update_check_count == 0,
                            "DEV blocks update network check");
+                 flow_main_click((kAboutLinkL + kAboutLinkR) / 2,
+                                 (kAboutLinkT + kAboutLinkB) / 2);
+                 UX_EXPECT(rep, g_test_about_link_opens == 0,
+                           "DEV blocks About GitHub link");
              },
              paint, w, h, g_theme.bg, probes_settings());
 
@@ -806,6 +828,10 @@ static void flow_settings_readiness(const std::wstring& out, FlowSummary& sum)
                  flow_main_click((kRepairBtnL + kRepairBtnR) / 2,
                                  (kRepairBtnT + kRepairBtnB) / 2);
                  UX_EXPECT(rep, g_test_repair_launches == 1, "Repair launched");
+                 flow_main_click((kAboutLinkL + kAboutLinkR) / 2,
+                                 (kAboutLinkT + kAboutLinkB) / 2);
+                 UX_EXPECT(rep, g_test_about_link_opens == 1,
+                           "About GitHub link opens via ShellExecute fake");
                  UX_EXPECT(rep, readiness_summary_line(readiness_snapshot()).rfind(
                                      "Needs repair:", 0) == 0,
                            "readiness reports the missing APO");

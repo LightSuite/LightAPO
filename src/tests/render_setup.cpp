@@ -79,7 +79,7 @@ int run_setup_render_one(const wchar_t* out_dir, const wchar_t* name, int dark, 
     SetupState st;
     st.dpi = dpi;
     st.cw = st.s(560);
-    st.ch = st.s(396);
+    st.ch = st.s(424);
     st.theme = load_setup_theme();
     st.fonts = make_setup_fonts(dpi);
     if (!st.fonts.title || !st.fonts.body || !st.fonts.button) {
