@@ -107,6 +107,13 @@ static std::wstring g_mic_id;
 static std::string g_mic_id_utf8;
 static bool g_realtek_available = false;
 static bool g_com_ready = false;
+// Calling the Realtek COM server (IRtkPropSet20163) activates an external
+// service. rtk_popup_disabled() is hit on every foreground activation and
+// settings repaint, so cache the COM answer briefly instead.
+static bool g_popup_com_valid = false;
+static bool g_popup_com_disabled = false;
+static ULONGLONG g_popup_com_tick = 0;
+static const ULONGLONG kPopupCacheMs = 5000;
 
 static std::string wide_to_utf8(const std::wstring& s)
 {
@@ -795,9 +802,12 @@ static bool write_jd_popup(DWORD value)
 
 bool rtk_popup_disabled()
 {
-    bool disabled = read_jd_popup() == 0;
-    if (disabled)
+    if (read_jd_popup() == 0)
         return true;
+    const ULONGLONG now = GetTickCount64();
+    if (g_popup_com_valid && now - g_popup_com_tick < kPopupCacheMs)
+        return g_popup_com_disabled;
+    bool disabled = false;
     PropSetHandle ps;
     IRtkPropSet20163* p = ps.query<IRtkPropSet20163>();
     if (p) {
@@ -806,6 +816,9 @@ bool rtk_popup_disabled()
             disabled = true;
         p->Release();
     }
+    g_popup_com_disabled = disabled;
+    g_popup_com_valid = true;
+    g_popup_com_tick = now;
     return disabled;
 }
 
@@ -813,6 +826,7 @@ bool rtk_set_popup_disabled(bool disabled)
 {
     if (lighteq_dev_mode())
         return false;
+    g_popup_com_valid = false;
     bool ok = write_jd_popup(disabled ? 0u : 1u);
     PropSetHandle ps;
     IRtkPropSet20163* p = ps.query<IRtkPropSet20163>();
@@ -820,6 +834,11 @@ bool rtk_set_popup_disabled(bool disabled)
         if (SUCCEEDED(p->SetDisableFPJD(disabled ? 1u : 0u)))
             ok = true;
         p->Release();
+    }
+    if (ok) {
+        g_popup_com_disabled = disabled;
+        g_popup_com_valid = true;
+        g_popup_com_tick = GetTickCount64();
     }
     return ok;
 }

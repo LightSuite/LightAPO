@@ -41,6 +41,8 @@ void mixer_service();
 void mixer_open(const MixerHost& host, const Theme& theme);
 // Non-null only while the Mixer runs as an embedded child of the main window.
 HWND mixer_window_hwnd();
+// Pauses/resumes the embedded mixer timers with the main window's visibility.
+void mixer_set_embedded_active(bool active);
 void mixer_set_theme(const Theme& theme);
 // Preset mixer section: master volume plus per-app volume, pan and user mute (never solo).
 void mixer_capture_preset(PresetMixerState* out);

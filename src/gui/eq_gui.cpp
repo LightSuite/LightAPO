@@ -2491,7 +2491,7 @@ static bool setting_is_on(int id)
                    : false;
 #endif
     switch (id) {
-    case SETTINGS_ID_REALTEK_POPUP: return g_realtek_detected && rtk_popup_disabled();
+    case SETTINGS_ID_REALTEK_POPUP: return g_realtek_detected && g_realtek_popup_disabled;
     case SETTINGS_ID_MPO: return mpo_disabled();
     case SETTINGS_ID_STARTUP: return is_startup_enabled();
     case SETTINGS_ID_DESKTOP_SHORTCUT: return shortcut_exists(true);
@@ -6077,6 +6077,7 @@ static void destroy_gdi_objects()
     if (g_button_font) DeleteObject(g_button_font);
     if (g_icon_font) DeleteObject(g_icon_font);
     g_font = g_small_font = g_small_bold_font = g_title_font = g_header_font = g_button_font = g_icon_font = nullptr;
+    ui_text_clear_font_cache();
 }
 
 static void apply_ui_scale(HWND hwnd, UINT dpi, const RECT& work, int x, int y)
@@ -7328,6 +7329,8 @@ static void set_ui_timers(HWND hwnd, bool visible)
         SetTimer(hwnd, TIMER_RECORDER, visible ? 33 : 200, nullptr);
     else
         KillTimer(hwnd, TIMER_RECORDER);
+    // The embedded Mixer owns its own 33 ms level / 1 s session timers.
+    mixer_set_embedded_active(visible);
 }
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)

@@ -1527,15 +1527,18 @@ bool recorder_start(int source, bool auto_level, bool stereo_eq, bool mp4)
     }
     g_thread = std::thread(record_thread, source, stereo_eq, mp4);
     DWORD wr = WaitForSingleObject(g_init_event, 5000);
-    CloseHandle(g_init_event);
-    g_init_event = nullptr;
     if (wr != WAIT_OBJECT_0 || !g_init_ok.load()) {
         g_stop.store(true);
+        // Join before closing the event: a slow-starting worker may still signal it.
         if (g_thread.joinable())
             g_thread.join();
+        CloseHandle(g_init_event);
+        g_init_event = nullptr;
         set_error_if_empty("Recorder did not start");
         return false;
     }
+    CloseHandle(g_init_event);
+    g_init_event = nullptr;
     g_start_ms = GetTickCount64();
     g_recording.store(true);
     return true;

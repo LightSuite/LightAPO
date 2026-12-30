@@ -144,9 +144,12 @@ void playback_worker(std::wstring path, PlayerState* state)
                         chunk->hdr.lpData = (LPSTR)chunk->bytes.data();
                         chunk->hdr.dwBufferLength = (DWORD)chunk->bytes.size();
                         if (waveOutPrepareHeader(hwo, &chunk->hdr, sizeof(WAVEHDR)) !=
-                                MMSYSERR_NOERROR ||
-                            waveOutWrite(hwo, &chunk->hdr, sizeof(WAVEHDR)) !=
-                                MMSYSERR_NOERROR) {
+                            MMSYSERR_NOERROR) {
+                            delete chunk;
+                            state->stop = true;
+                        } else if (waveOutWrite(hwo, &chunk->hdr, sizeof(WAVEHDR)) !=
+                                   MMSYSERR_NOERROR) {
+                            waveOutUnprepareHeader(hwo, &chunk->hdr, sizeof(WAVEHDR));
                             delete chunk;
                             state->stop = true;
                         } else {

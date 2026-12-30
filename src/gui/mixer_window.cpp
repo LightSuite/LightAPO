@@ -139,7 +139,9 @@ struct MixerWindow {
     HDC mem_dc = nullptr; // cached paint surface (was created per paint)
     HBITMAP mem_bmp = nullptr;
     SIZE mem_size = {};
-    std::vector<int> shown; // what the last frame of the level meters shows
+    int shown_l = -1; // what the last frame of the level meters shows
+    int shown_r = -1;
+    int shown_gr = -1;
 };
 
 static MixerWindow g_win;
@@ -941,13 +943,14 @@ static void paint_levels(HDC dc)
 // True when the meters would look different from the last frame.
 static bool levels_changed()
 {
-    std::vector<int> now;
-    now.push_back((int)std::lround(db_fraction(g_win.out_l) * 1000.0f));
-    now.push_back((int)std::lround(db_fraction(g_win.out_r) * 1000.0f));
-    now.push_back((int)std::lround(shown_reduction() * 10.0f));
-    if (now == g_win.shown)
+    const int l = (int)std::lround(db_fraction(g_win.out_l) * 1000.0f);
+    const int r = (int)std::lround(db_fraction(g_win.out_r) * 1000.0f);
+    const int gr = (int)std::lround(shown_reduction() * 10.0f);
+    if (l == g_win.shown_l && r == g_win.shown_r && gr == g_win.shown_gr)
         return false;
-    g_win.shown.swap(now);
+    g_win.shown_l = l;
+    g_win.shown_r = r;
+    g_win.shown_gr = gr;
     return true;
 }
 
@@ -1323,6 +1326,7 @@ static void delete_fonts()
             DeleteObject(*f);
         *f = nullptr;
     }
+    ui_text_clear_font_cache();
 }
 
 static void set_scale(UINT dpi, const RECT& work)
@@ -1370,6 +1374,31 @@ static void read_output_levels()
     }
 }
 
+static void update_mixer_timers(HWND hwnd, bool active)
+{
+    if (!hwnd)
+        return;
+    if (active) {
+        SetTimer(hwnd, kTimerLevels, 33, nullptr);
+        SetTimer(hwnd, kTimerRefresh, 1000, nullptr);
+    } else {
+        KillTimer(hwnd, kTimerLevels);
+        KillTimer(hwnd, kTimerRefresh);
+    }
+}
+
+// Hidden to tray, minimized (standalone), or embedded in a hidden/minimized main window:
+// the 33 ms level timer and the 1 s session refresh must not run.
+static bool mixer_window_active(HWND hwnd)
+{
+    if (!hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+        return false;
+    HWND parent = GetParent(hwnd);
+    if (parent && (!IsWindowVisible(parent) || IsIconic(parent)))
+        return false;
+    return true;
+}
+
 static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     const int x = logical_x(GET_X_LPARAM(lp)), y = logical_y(GET_Y_LPARAM(lp));
@@ -1388,7 +1417,12 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == kTimerLevels && !IsIconic(hwnd)) {
+        if (!mixer_window_active(hwnd)) {
+            // Parent hid/minimized without notifying us (or race with WM_SIZE).
+            update_mixer_timers(hwnd, false);
+            return 0;
+        }
+        if (wp == kTimerLevels) {
             // NOTE: no per-session level polling here: level_l/level_r were
             // write-only (computed at 33 ms, never read), so the whole
             // tracks x sessions COM metering loop was dead work.
@@ -1409,6 +1443,15 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             prune_stale_icons();
             redraw(); // apps and volumes can also change outside this window
         }
+        return 0;
+    case WM_SIZE:
+        if (wp == SIZE_MINIMIZED)
+            update_mixer_timers(hwnd, false);
+        else
+            update_mixer_timers(hwnd, mixer_window_active(hwnd));
+        return 0;
+    case WM_SHOWWINDOW:
+        update_mixer_timers(hwnd, wp && mixer_window_active(hwnd));
         return 0;
     case WM_LBUTTONDOWN:
         press(x, y, (wp & MK_CONTROL) != 0);
@@ -1492,7 +1535,7 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_win.mem_bmp = nullptr;
         }
         delete_background();
-        g_win.shown.clear();
+        g_win.shown_l = g_win.shown_r = g_win.shown_gr = -1;
         g_win.hwnd = nullptr;
         g_win.embedded = false;
         return 0;
@@ -1626,11 +1669,10 @@ void mixer_open(const MixerHost& host, const Theme& theme)
             host.style_title_bar(g_win.hwnd);
     }
     sessions().refresh();
-    SetTimer(g_win.hwnd, kTimerLevels, 33, nullptr);
-    SetTimer(g_win.hwnd, kTimerRefresh, 1000, nullptr);
     if (embedded)
         SetWindowPos(g_win.hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     ShowWindow(g_win.hwnd, SW_SHOW);
+    update_mixer_timers(g_win.hwnd, mixer_window_active(g_win.hwnd));
     if (embedded)
         SetFocus(g_win.hwnd);
     else
@@ -1640,4 +1682,11 @@ void mixer_open(const MixerHost& host, const Theme& theme)
 HWND mixer_window_hwnd()
 {
     return g_win.embedded ? g_win.hwnd : nullptr;
+}
+
+void mixer_set_embedded_active(bool active)
+{
+    if (!g_win.hwnd || !g_win.embedded || !IsWindow(g_win.hwnd))
+        return;
+    update_mixer_timers(g_win.hwnd, active && IsWindowVisible(g_win.hwnd));
 }

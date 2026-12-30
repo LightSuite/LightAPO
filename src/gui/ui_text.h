@@ -16,3 +16,8 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
 // Optional paint clip (DC coordinates): texts fully outside it are skipped
 // entirely (no layout, no rasterization). Set per WM_PAINT, cleared after.
 void ui_text_set_clip(const RECT* clip);
+
+// Drops cached HFONT metrics. Call when fonts are deleted/recreated (DPI or
+// theme scale change): GDI reuses HFONT values, so a stale cache entry would
+// draw with the old pixel size or face.
+void ui_text_clear_font_cache();

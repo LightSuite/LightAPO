@@ -182,6 +182,17 @@ bool copy_file_to_clipboard(HWND owner, const std::wstring& path)
     return ok;
 }
 
+// The 250 ms finish-poll timer only runs while a recording is playing.
+static void update_playback_timer()
+{
+    if (!g_recwin.hwnd || !IsWindow(g_recwin.hwnd))
+        return;
+    if (g_rec_playing)
+        SetTimer(g_recwin.hwnd, 1, 250, nullptr);
+    else
+        KillTimer(g_recwin.hwnd, 1);
+}
+
 static void stop_recording_playback()
 {
 #ifdef LIGHTAPO_TEST_RENDER
@@ -197,6 +208,7 @@ static void stop_recording_playback()
         g_rec_playing = false;
         g_rec_playing_path.clear();
     }
+    update_playback_timer();
 }
 
 static bool start_recording_playback(const std::wstring& path)
@@ -214,6 +226,7 @@ static bool start_recording_playback(const std::wstring& path)
         return false;
     g_rec_playing = true;
     g_rec_playing_path = path;
+    update_playback_timer();
     return true;
 }
 
@@ -858,9 +871,7 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     case WM_TIMER:
         if (wp == 1 && g_rec_playing) {
             if (!recording_player_is_playing()) {
-                recording_player_stop();
-                g_rec_playing = false;
-                g_rec_playing_path.clear();
+                stop_recording_playback();
                 g_recwin.status = "Playback finished";
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
@@ -1054,7 +1065,7 @@ void open_recordings_window(HWND owner, const RecordingsHost& host)
     else
         SetForegroundWindow(dlg);
     UpdateWindow(dlg);
-    SetTimer(dlg, 1, 250, nullptr);
+    update_playback_timer();
 }
 
 HWND recordings_window_hwnd()

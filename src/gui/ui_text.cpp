@@ -342,6 +342,11 @@ void ui_text_set_clip(const RECT* clip)
         g_clip_rect = *clip;
 }
 
+void ui_text_clear_font_cache()
+{
+    g_font_descs.clear();
+}
+
 bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags, HFONT font,
                   COLORREF color)
 {
