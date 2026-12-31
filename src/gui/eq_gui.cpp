@@ -102,7 +102,7 @@ static const UINT kRecHotkeyVk = 'R';
 
 // Layout in logical pixels (96 DPI). Everything is scaled by g_scale when drawn.
 static const int kClientW = 960;
-static const int kClientH = 824;
+static const int kClientH = 840;  // Settings content + 16 px bottom margin
 
 static const int kCardX = 16;
 static const int kCardW = 928;
@@ -154,55 +154,63 @@ static const int kBackL = 832;
 static const int kBackT = 23;
 static const int kBackR = 928;
 static const int kBackB = 53;
-static const int kReadyCardY = 78;
-static const int kReadyCardH = 104;
+static const int kSetCardGap = 12;
+static const int kSetCardPadY = 16;
+static const int kReadyCardY = kHeaderCardY + 64 + kSetCardGap;  // header card bottom 70
+static const int kReadyCardH = 112;
 static const int kMicNavL = 588;
-static const int kMicNavT = 116;
+static const int kMicNavT = kReadyCardY + 38;
 static const int kMicNavR = 692;
-static const int kMicNavB = 152;
+static const int kMicNavB = kMicNavT + 36;
 static const int kConnNavL = 700;
-static const int kConnNavT = 116;
+static const int kConnNavT = kMicNavT;
 static const int kConnNavR = 804;
-static const int kConnNavB = 152;
+static const int kConnNavB = kMicNavB;
 static const int kRepairBtnL = 812;
-static const int kRepairBtnT = 116;
+static const int kRepairBtnT = kMicNavT;
 static const int kRepairBtnR = 916;
-static const int kRepairBtnB = 152;
-static const int kSetCardY = 190;
-static const int kSetCardH = 374;
+static const int kRepairBtnB = kMicNavB;
+static const int kSetCardY = kReadyCardY + kReadyCardH + kSetCardGap;
 static const int kSetRowX = 28;
-static const int kSetRowY = 190;
-static const int kSetRowW = 904;
-static const int kSetRowH = 34;
+static const int kSetRowH = 44;
 static const int kSetRowCount = 11;
-static const int kPresetCardY = 572;
-static const int kPresetCardH = 80;
+static const int kSetRowW = 904;
+static const int kSetColGap = 16;
+static const int kSetColW = (kSetRowW - kSetColGap) / 2;
+static const int kSetColX[2] = { kSetRowX, kSetRowX + kSetColW + kSetColGap };
+static const int kSetColRows = (kSetRowCount + 1) / 2;
+static const int kSetTextX = 16;
+static const int kSetTextW = kSetColW - kSetTextX - 52 - 12;
+static const int kSetCardH = kSetCardPadY * 2 + kSetRowH * kSetColRows;
+static const int kSetRowY = kSetCardY + kSetCardPadY;
+static const int kPresetCardY = kSetCardY + kSetCardH + kSetCardGap;
+static const int kPresetCardH = 92;
 static const int kScopeL = 556;
-static const int kScopeT = 602;
+static const int kScopeT = kPresetCardY + 28;
 static const int kScopeR = 916;
-static const int kScopeB = 638;
+static const int kScopeB = kPresetCardY + 64;
 static const int kScopeSegL[3] = { 558, 632, 746 };
 static const int kScopeSegR[3] = { 630, 744, 914 };
-static const int kUpdateCardY = 660;
-static const int kUpdateCardH = 84;
+static const int kUpdateCardY = kPresetCardY + kPresetCardH + kSetCardGap;
+static const int kUpdateCardH = 102;
 static const int kUpdateBtnL = 592;
-static const int kUpdateBtnT = 685;
+static const int kUpdateBtnT = kUpdateCardY + 31;
 static const int kUpdateBtnR = 748;
-static const int kUpdateBtnB = 725;
+static const int kUpdateBtnB = kUpdateBtnT + 40;
 static const int kDiagBtnL = 756;
-static const int kDiagBtnT = 685;
+static const int kDiagBtnT = kUpdateBtnT;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 725;
+static const int kDiagBtnB = kUpdateBtnB;
 static const int kUpdateProgressL = 44;
-static const int kUpdateProgressT = 730;
+static const int kUpdateProgressT = kUpdateCardY + 80;
 static const int kUpdateProgressR = 536;
-static const int kUpdateProgressB = 736;
-static const int kAboutCardY = 752;
-static const int kAboutCardH = 64;
+static const int kUpdateProgressB = kUpdateCardY + 86;
+static const int kAboutCardY = kUpdateCardY + kUpdateCardH + kSetCardGap;
+static const int kAboutCardH = 92;
 static const int kAboutLinkL = 744;
-static const int kAboutLinkT = kAboutCardY + 16;
+static const int kAboutLinkT = kAboutCardY + 30;
 static const int kAboutLinkR = 916;
-static const int kAboutLinkB = kAboutCardY + 48;
+static const int kAboutLinkB = kAboutLinkT + 32;
 
 // Microphone page layout.
 static const int kMicVolCardY = 78;
@@ -669,9 +677,20 @@ static int scope_segment_at(int x, int y)
 
 static int setting_row_at(int x, int y)
 {
-    if (x < kSetRowX || x > kSetRowX + kSetRowW)
+    if (y < kSetRowY || y >= kSetRowY + kSetRowH * kSetColRows)
         return -1;
-    return row_index_at(y, kSetRowY, kSetRowH, kSetRowCount);
+    const int row = (y - kSetRowY) / kSetRowH;
+    int col = -1;
+    for (int c = 0; c < 2; c++) {
+        if (x >= kSetColX[c] && x < kSetColX[c] + kSetColW) {
+            col = c;
+            break;
+        }
+    }
+    if (col < 0)
+        return -1;
+    const int index = col * kSetColRows + row;
+    return index < kSetRowCount ? index : -1;
 }
 
 static bool mic_boost_up_hit(int x, int y)
@@ -5179,18 +5198,18 @@ static void paint_settings(HDC dc)
     ReadinessState ready = readiness_snapshot();
     bool ready_ok = readiness_all_ok(ready);
     draw_card_rect(dc, kCardX, kReadyCardY, kCardW, kReadyCardH);
-    draw_text(dc, "System readiness", 44, kReadyCardY + 8, 300, 16,
+    draw_text(dc, "System readiness", 44, kReadyCardY + 16, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, readiness_summary_line(ready), 44, kReadyCardY + 26, 532, 22,
+    draw_text(dc, readiness_summary_line(ready), 44, kReadyCardY + 36, 532, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
               ready_ok ? g_theme.green : g_theme.red);
-    draw_text(dc, readiness_detail_line(ready), 44, kReadyCardY + 52, 532, 16,
+    draw_text(dc, readiness_detail_line(ready), 44, kReadyCardY + 60, 532, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
     std::string driver_line = g_realtek_detected
         ? ("Realtek: " + g_driver_name + " " + g_driver_version)
         : std::string("Realtek audio driver not detected");
-    draw_text(dc, driver_line, 44, kReadyCardY + 72, 532, 16,
+    draw_text(dc, driver_line, 44, kReadyCardY + 80, 532, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
     draw_plain_button(dc, kMicNavL, kMicNavT, kMicNavR, kMicNavB, "Microphone",
@@ -5202,40 +5221,44 @@ static void paint_settings(HDC dc)
 
     draw_card_rect(dc, kCardX, kSetCardY, kCardW, kSetCardH);
     for (int i = 0; i < kSetRowCount; i++) {
-        int ry = kSetRowY + i * kSetRowH;
+        const int col = i / kSetColRows;
+        const int row = i % kSetColRows;
+        const int cx = kSetColX[col];
+        const int ry = kSetRowY + row * kSetRowH;
         int id = kSettingIds[i];
         bool on = setting_is_on(id);
         bool disabled = (id == SETTINGS_ID_REALTEK_POPUP && !g_realtek_detected);
         if (g_hover_setting == i || g_pressed_setting == i) {
-            fill_round(dc, (float)kSetRowX, (float)(ry + 2),
-                       (float)(kSetRowX + kSetRowW), (float)(ry + kSetRowH - 2),
-                       6, g_theme.control_hover);
+            fill_round(dc, (float)cx, (float)(ry + 2), (float)(cx + kSetColW),
+                       (float)(ry + kSetRowH - 2), 6, g_theme.control_hover);
         }
         COLORREF label_color = disabled ? g_theme.text2 : g_theme.text;
         const char* desc = kSettingDescs[i];
         if (disabled)
             desc = "Realtek audio driver not detected.";
-        draw_text(dc, kSettingLabels[i], 44, ry + 1, 800, 17,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
-        draw_text(dc, desc, 44, ry + 18, 800, 16,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        draw_text(dc, kSettingLabels[i], cx + kSetTextX, ry + 2, kSetTextW, 20,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, label_color);
+        draw_text(dc, desc, cx + kSetTextX, ry + 26, kSetTextW, 16,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
+                  g_theme.text2);
 
-        draw_switch(dc, 880, ry + (kSetRowH - 20) / 2, on, disabled);
+        draw_switch(dc, cx + kSetColW - 52, ry + (kSetRowH - 20) / 2, on, disabled);
 
-        if (i < kSetRowCount - 1) {
-            fill_round(dc, 44, (float)(ry + kSetRowH - 1), 920, (float)(ry + kSetRowH),
-                       0, g_theme.card_border);
+        if (row < kSetColRows - 1 && i + 1 < kSetRowCount) {
+            fill_round(dc, (float)(cx + kSetTextX), (float)(ry + kSetRowH - 1),
+                       (float)(cx + kSetColW - 12), (float)(ry + kSetRowH), 0,
+                       g_theme.card_border);
         }
     }
 
     // Preset contents card: what Save writes into a preset file.
     draw_card_rect(dc, kCardX, kPresetCardY, kCardW, kPresetCardH);
-    draw_text(dc, "Preset contents", 44, kPresetCardY + 8, 300, 16,
+    draw_text(dc, "Preset contents", 44, kPresetCardY + 16, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "Choose what Save stores in a preset.", 44, kPresetCardY + 24, 480, 22,
+    draw_text(dc, "Choose what Save stores in a preset.", 44, kPresetCardY + 36, 480, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
     draw_text(dc, "Loading always applies everything stored in the file.", 44,
-              kPresetCardY + 48, 480, 16,
+              kPresetCardY + 60, 480, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     fill_round(dc, (float)kScopeL, (float)kScopeT, (float)kScopeR, (float)kScopeB, 4,
@@ -5260,7 +5283,7 @@ static void paint_settings(HDC dc)
 
     // Updates and diagnostics share one card with both buttons on the same row.
     draw_card_rect(dc, kCardX, kUpdateCardY, kCardW, kUpdateCardH);
-    draw_text(dc, "Updates & diagnostics", 44, kUpdateCardY + 8, 400, 16,
+    draw_text(dc, "Updates & diagnostics", 44, kUpdateCardY + 16, 400, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     bool available = update_available();
@@ -5319,9 +5342,9 @@ static void paint_settings(HDC dc)
         hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
                     ". Checks GitHub Releases once a day. No personal data is sent.";
     }
-    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 26, 536, 22,
+    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 36, 536, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, status_color);
-    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 50, 536, 16,
+    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 60, 536, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
 
@@ -5356,12 +5379,12 @@ static void paint_settings(HDC dc)
 
     // About & credits card.
     draw_card_rect(dc, kCardX, kAboutCardY, kCardW, kAboutCardH);
-    draw_text(dc, "About & credits", 44, kAboutCardY + 6, 300, 16,
+    draw_text(dc, "About & credits", 44, kAboutCardY + 16, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_text(dc, "LightAPO " LIGHTAPO_VERSION_ANSI " - System-wide audio equalizer", 44,
-              kAboutCardY + 22, 680, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+              kAboutCardY + 36, 680, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
               g_theme.text);
-    draw_text(dc, "Created by Daniel Khadour  |  MIT License", 44, kAboutCardY + 42, 680, 16,
+    draw_text(dc, "Created by Daniel Khadour  |  MIT License", 44, kAboutCardY + 60, 680, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_plain_button(dc, kAboutLinkL, kAboutLinkT, kAboutLinkR, kAboutLinkB,
                       "LightAPO on GitHub", g_about_link_hover, g_about_link_pressed,

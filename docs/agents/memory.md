@@ -3,6 +3,8 @@
 Floating memory: newest entries first. Format: `date | user intent | summary of work done | commit`.
 Keep at most 30 entries; archive older entries under `docs/agents/history/`.
 
+- 2026-12-30 | Release v1.4.11 (Settings two-column spacing + topmost menus) | Restored Settings vertical rhythm in `eq_gui.cpp`: two-column toggle grid (6+5 rows, 444 px columns), card gap 12, card padding 16, row pitch 44 (label 14 at +2, desc 12 at +26 with ellipsis, 40x20 toggle centered), ready/preset/update/about padded cards, bottom margin 16 and client height 840; single `setting_row_at` layout source; themed popup is `WS_EX_TOPMOST` and positions against `rcMonitor` (cursor anchor, flips left/up on overflow, no work-area clamp); version 1.4.10→1.4.11 in app/setup manifests; settings render 6/0 + flows main_nav/settings_readiness; tests green | pending
+
 - 2026-12-30 | Release v1.4.10 | Version bumped 1.4.9→1.4.10 (`app_version.h`, setup/app manifests); ships Win11 custom popup menus (tray/profile/mic-format/jack-role/recorder app) with cursor/taskbar `rcWork` positioning clamp; release-local package + quiet setup local install/relaunch | pending
 
 - 2026-12-30 | Custom Win11 themed popup menus | Added shared `src/gui/themed_menu.*` (rounded flat surface, hairline border, accent checks/chevrons, 32 px rows, 4 px pad, 8 px separators, hover pill, 150 ms fade/slide, keyboard nav, submenus, `MonitorFromPoint`/`rcWork` clamp with `SPI_GETWORKAREA` fallback); menu tokens in `Theme`; replaced all native tray/profile/mic-format/jack-role/recorder-setup-app popup menus; build + test_engine + test_com + flow main_nav green; packaged `dist\LightAPO-v1.4.9-win64.zip`; quiet setup installed exe/dll hash == build (exe `059B8948…`) and launched installed PID 21432 | pending

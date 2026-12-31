@@ -336,8 +336,8 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         const int y = st->anim_from_y + (int)((st->anim_to_y - st->anim_from_y) * ease + 0.5);
         RECT wr{};
         GetWindowRect(hwnd, &wr);
-        SetWindowPos(hwnd, nullptr, wr.left, y, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_TOPMOST, wr.left, y, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE);
         SetLayeredWindowAttributes(hwnd, 0, (BYTE)alpha, LWA_ALPHA);
         if (t >= 1.0) {
             KillTimer(hwnd, 1);
@@ -513,24 +513,27 @@ UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POIN
     HMONITOR mon = MonitorFromPoint(screen_pt, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
-    RECT work{};
-    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
-        work = RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    RECT bounds{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     if (mon && GetMonitorInfoW(mon, &mi))
-        work = mi.rcWork;
+        bounds = mi.rcMonitor;
     int x = screen_pt.x;
     int y = screen_pt.y;
-    if (x + st.width > work.right)
-        x = std::max((long)work.left, (long)work.right - st.width);
-    if (y + st.height > work.bottom)
-        y = std::max((long)work.top, (long)work.bottom - st.height);
-    if (x < work.left)
-        x = work.left;
-    if (y < work.top)
-        y = work.top;
+    if (x + st.width > bounds.right)
+        x = screen_pt.x - st.width;
+    if (y + st.height > bounds.bottom)
+        y = screen_pt.y - st.height;
+    if (x < bounds.left)
+        x = bounds.left;
+    if (y < bounds.top)
+        y = bounds.top;
+    if (x + st.width > bounds.right)
+        x = bounds.right - st.width;
+    if (y + st.height > bounds.bottom)
+        y = bounds.bottom - st.height;
 
-    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, menu_class_name(), L"", WS_POPUP, x, y,
-                                st.width, st.height, owner, nullptr, GetModuleHandleW(nullptr), &st);
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, menu_class_name(), L"", WS_POPUP,
+                                x, y, st.width, st.height, owner, nullptr, GetModuleHandleW(nullptr),
+                                &st);
     if (!hwnd)
         return 0;
     if (system_animations_enabled()) {
@@ -540,12 +543,13 @@ UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POIN
         st.anim_from_y = y - sc(4);
         st.anim_start = GetTickCount64();
         st.animating = true;
-        SetWindowPos(hwnd, nullptr, x, st.anim_from_y, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_TOPMOST, x, st.anim_from_y, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE);
         SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA);
         ShowWindow(hwnd, SW_SHOWNA);
         SetTimer(hwnd, 1, 15, nullptr);
     } else {
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         ShowWindow(hwnd, SW_SHOWNA);
     }
     SetCapture(hwnd);
