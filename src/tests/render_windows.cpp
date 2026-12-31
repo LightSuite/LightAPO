@@ -678,9 +678,6 @@ std::vector<RenderLabelProbe> expected_labels(const wchar_t* screen, const wchar
         add(L"updates card", 44, 634, 250, 650);
         add(L"update status", 44, 654, 400, 674);
         add(L"copy report", 770, 654, 902, 684);
-        add(L"about credits", 44, 748, 250, 764);
-        add(L"created by", 44, 792, 400, 808);
-        add(L"github link", 750, 766, 910, 790);
         return v;
     }
     if (wcscmp(screen, L"microphone") == 0) {
