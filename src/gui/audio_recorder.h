@@ -26,6 +26,10 @@ std::string recorder_app_exe();
 std::string recorder_app_name();
 bool recorder_start(int source, bool auto_level, bool stereo_eq = false, bool mp4 = false);
 void recorder_stop();
+// Non-blocking stop: request the worker to finish, then poll from the UI
+// thread until finalization is complete before joining.
+void recorder_request_stop();
+bool recorder_stop_poll();
 void recorder_set_auto_level(bool enabled);
 void recorder_set_manual_gains(float mic_db, float stereo_db);
 void recorder_pause();

@@ -70,6 +70,7 @@ static const int kMp4Fps = 5;
 
 static std::atomic<bool> g_recording{false};
 static std::atomic<bool> g_stop{false};
+static std::atomic<bool> g_thread_done{true};
 static std::atomic<bool> g_paused{false};
 static std::atomic<ULONGLONG> g_pause_started{0};
 static std::atomic<ULONGLONG> g_paused_total_ms{0};
@@ -1498,6 +1499,7 @@ static void record_thread(int source, bool stereo_eq, bool mp4)
     if (com_init)
         CoUninitialize();
     g_recording.store(false);
+    g_thread_done.store(true);
 }
 
 bool recorder_start(int source, bool auto_level, bool stereo_eq, bool mp4)
@@ -1520,6 +1522,7 @@ bool recorder_start(int source, bool auto_level, bool stereo_eq, bool mp4)
     g_paused_total_ms.store(0);
     g_auto_level.store(auto_level);
     g_init_ok.store(false);
+    g_thread_done.store(false);
     g_init_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!g_init_event) {
         set_error("Could not initialize recorder");
@@ -1532,6 +1535,7 @@ bool recorder_start(int source, bool auto_level, bool stereo_eq, bool mp4)
         // Join before closing the event: a slow-starting worker may still signal it.
         if (g_thread.joinable())
             g_thread.join();
+        g_thread_done.store(true);
         CloseHandle(g_init_event);
         g_init_event = nullptr;
         set_error_if_empty("Recorder did not start");
@@ -1555,6 +1559,39 @@ void recorder_set_manual_gains(float mic_db, float stereo_db)
     g_manual_stereo_gain.store(std::pow(10.0f, stereo_db / 20.0f));
 }
 
+void recorder_request_stop()
+{
+#ifdef LIGHTAPO_TEST_RENDER
+    if (g_test_fake_recording) {
+        g_test_fake_recording = false;
+        g_test_fake_paused = false;
+        g_test_fake_elapsed = 0.0;
+        g_recording.store(false);
+        return;
+    }
+#endif
+    g_paused.store(false);
+    if (!g_thread.joinable()) {
+        g_recording.store(false);
+        g_thread_done.store(true);
+        return;
+    }
+    g_stop.store(true);
+}
+
+bool recorder_stop_poll()
+{
+    if (!g_thread.joinable()) {
+        g_recording.store(false);
+        return true;
+    }
+    if (!g_thread_done.load())
+        return false;
+    g_thread.join();
+    g_recording.store(false);
+    return true;
+}
+
 void recorder_stop()
 {
 #ifdef LIGHTAPO_TEST_RENDER
@@ -1568,10 +1605,12 @@ void recorder_stop()
     g_paused.store(false);
     if (!g_thread.joinable()) {
         g_recording.store(false);
+        g_thread_done.store(true);
         return;
     }
     g_stop.store(true);
     g_thread.join();
+    g_thread_done.store(true);
     g_recording.store(false);
 }
 

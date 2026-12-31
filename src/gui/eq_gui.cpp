@@ -412,6 +412,10 @@ static bool g_rec_output_mp4 = false;
 static float g_rec_mic_db = 0.0f;
 static float g_rec_stereo_db = 0.0f;
 static bool g_rec_ui_active = false;
+static bool g_rec_stop_pending = false;
+static bool g_rec_stop_copy = false;
+static bool g_rec_stop_notify = false;
+static bool g_rec_stop_prompts = true;
 static float g_rec_meter_l = 0.0f;
 static float g_rec_meter_r = 0.0f;
 static float g_rec_num_l = 0.0f;
@@ -3749,20 +3753,17 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     return s;
 }
 
-static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify,
-                                bool show_prompts = true)
+static void complete_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify,
+                                  bool show_prompts)
 {
-    set_status("Saving recording...");
-    InvalidateRect(hwnd, nullptr, FALSE);
-    UpdateWindow(hwnd);
-    SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
-    recorder_stop();
+    g_rec_stop_pending = false;
     g_rec_ui_active = false;
     // TIMER_RECORDER stops with the recording, so clear its meters here
     // instead of letting the timer decay them.
     g_rec_meter_l = g_rec_meter_r = g_rec_num_l = g_rec_num_r = 0.0f;
-    set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
-    SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
+    set_ui_timers(hwnd, hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd));
+    if (hwnd)
+        SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
     const std::string err = recorder_last_error();
     if (!err.empty()) {
         log_line("recording save failed: %s", err.c_str());
@@ -3797,8 +3798,36 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify,
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
 }
 
+static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify,
+                                bool show_prompts = true)
+{
+    if (g_rec_stop_pending)
+        return;
+    set_status("Saving recording...");
+    g_rec_ui_active = false;
+    if (hwnd) {
+        InvalidateRect(hwnd, nullptr, FALSE);
+        UpdateWindow(hwnd);
+    }
+    recorder_request_stop();
+    if (recorder_stop_poll()) {
+        complete_recording_ui(hwnd, copy_to_clipboard, notify, show_prompts);
+        return;
+    }
+    g_rec_stop_pending = true;
+    g_rec_stop_copy = copy_to_clipboard;
+    g_rec_stop_notify = notify;
+    g_rec_stop_prompts = show_prompts;
+    if (hwnd) {
+        set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
+        SetTimer(hwnd, TIMER_RECORDER, 50, nullptr);
+    }
+}
+
 static void toggle_recording(HWND hwnd, bool show_prompts = true)
 {
+    if (g_rec_stop_pending)
+        return;
     if (recorder_is_recording()) {
         finish_recording_ui(hwnd, true, true, show_prompts);
     } else {
@@ -7095,8 +7124,20 @@ static LRESULT quick_panel_dispatch(QuickPanelState* f, HWND hwnd, UINT msg, WPA
             toggle_clip_guard(g_main_hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
         } else if (hit == QUICK_HIT_RECORD && g_main_hwnd) {
+            const bool stopping = recorder_is_recording();
+            if (stopping) {
+                // Close/release the captured quick panel before the async
+                // stop starts; the main window reports save completion.
+                f->done = true;
+                if (hwnd) {
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    PostMessageA(hwnd, WM_CLOSE, 0, 0);
+                }
+            }
             tray_toggle_record(g_main_hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
+            if (!stopping)
+                InvalidateRect(hwnd, nullptr, FALSE);
         } else if (hit == QUICK_HIT_PAUSE && g_main_hwnd) {
             toggle_recording_pause(g_main_hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -7346,7 +7387,7 @@ static void set_ui_timers(HWND hwnd, bool visible)
         SetTimer(hwnd, TIMER_METER, visible ? 33 : 200, nullptr);
     else
         KillTimer(hwnd, TIMER_METER);
-    if (recorder_is_recording())
+    if (recorder_is_recording() || g_rec_stop_pending)
         SetTimer(hwnd, TIMER_RECORDER, visible ? 33 : 200, nullptr);
     else
         KillTimer(hwnd, TIMER_RECORDER);
@@ -8434,6 +8475,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if (wp == TIMER_RECORDER) {
+            if (g_rec_stop_pending) {
+                if (recorder_stop_poll()) {
+                    complete_recording_ui(hwnd, g_rec_stop_copy, g_rec_stop_notify,
+                                          g_rec_stop_prompts);
+                }
+                return 0;
+            }
             RecorderVisualizer rv;
             recorder_get_visualizer(&rv);
             bool recording = recorder_is_recording();
@@ -8510,6 +8558,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_save_pending = false;
             }
             recorder_stop();
+            g_rec_stop_pending = false;
+            g_rec_ui_active = false;
         }
         return 0;
 
@@ -8525,6 +8575,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_save_pending = false;
         }
         recorder_stop();
+        g_rec_stop_pending = false;
+        g_rec_ui_active = false;
         mixer_shutdown();
         KillTimer(hwnd, TIMER_METER);
         KillTimer(hwnd, TIMER_RECORDER);
