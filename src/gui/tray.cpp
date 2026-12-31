@@ -14,6 +14,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "tray.h"
 
 #include "config_format.h"
+#include "themed_menu.h"
 
 static NOTIFYICONDATAA g_nid;
 static bool g_tray_added = false;
@@ -146,97 +147,110 @@ static void dispatch_tray_command(const TrayMenuHost& host, int cmd)
     }
 }
 
+static ThemedMenuItem tray_menu_entry(const TrayMenuItemState& item, UINT id)
+{
+    ThemedMenuItem e;
+    e.id = id;
+    e.label = tray_utf8_to_wide(item.label ? item.label : "");
+    e.enabled = item.enabled;
+    e.checked = item.checked;
+    return e;
+}
+
+static void tray_push_separator(std::vector<ThemedMenuItem>& items)
+{
+    ThemedMenuItem sep;
+    sep.separator = true;
+    items.push_back(std::move(sep));
+}
+
 void show_tray_menu(const TrayMenuHost& host)
 {
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
     const TrayMenuFlags& flags = host.flags;
     TrayMenuItemState item;
+    std::vector<ThemedMenuItem> menu;
 
     item = tray_menu_item_state(TRAY_CMD_SHOW_MINI, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_SHOW_MINI, item.label);
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    menu.push_back(tray_menu_entry(item, TRAY_ID_SHOW_MINI));
+    tray_push_separator(menu);
     item = tray_menu_item_state(TRAY_CMD_SHOW, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_SHOW, item.label);
+    menu.push_back(tray_menu_entry(item, TRAY_ID_SHOW));
     if (flags.update_available) {
         std::string update_label = "Update available: v" +
             std::string(flags.update_version ? flags.update_version : "");
-        AppendMenuA(menu, MF_STRING, TRAY_ID_UPDATE, update_label.c_str());
+        ThemedMenuItem update;
+        update.id = TRAY_ID_UPDATE;
+        update.label = tray_utf8_to_wide(update_label);
+        menu.push_back(std::move(update));
     }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    tray_push_separator(menu);
     item = tray_menu_item_state(TRAY_CMD_ENABLED, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_ENABLED, item.label);
+    menu.push_back(tray_menu_entry(item, TRAY_ID_ENABLED));
     item = tray_menu_item_state(TRAY_CMD_AUTOCLIP, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_AUTOCLIP, item.label);
+    menu.push_back(tray_menu_entry(item, TRAY_ID_AUTOCLIP));
 
-    HMENU lim_menu = CreatePopupMenu();
-    if (lim_menu) {
+    {
+        std::vector<ThemedMenuItem> lim_menu;
         item = tray_menu_item_state(TRAY_CMD_LIMITER_TOGGLE, flags, 0);
-        AppendMenuA(lim_menu, tray_item_flags(item), LIMITER_ID_TOGGLE, item.label);
-        AppendMenuA(lim_menu, MF_SEPARATOR, 0, nullptr);
-        HMENU ceil_menu = CreatePopupMenu();
-        if (ceil_menu) {
-            for (int db = 0; db >= -12; db--) {
-                int offset = db + 12;
-                item = tray_menu_item_state(TRAY_CMD_LIMITER_CEILING, flags, offset);
-                AppendMenuA(ceil_menu, tray_item_flags(item),
-                            LIMITER_ID_CEILING_BASE + offset, item.label);
-            }
-            AppendMenuA(lim_menu, MF_POPUP, (UINT_PTR)ceil_menu, "Ceiling");
+        lim_menu.push_back(tray_menu_entry(item, LIMITER_ID_TOGGLE));
+        tray_push_separator(lim_menu);
+        std::vector<ThemedMenuItem> ceil_menu;
+        for (int db = 0; db >= -12; db--) {
+            int offset = db + 12;
+            item = tray_menu_item_state(TRAY_CMD_LIMITER_CEILING, flags, offset);
+            ceil_menu.push_back(tray_menu_entry(item, LIMITER_ID_CEILING_BASE + offset));
         }
-        HMENU rel_menu = CreatePopupMenu();
-        if (rel_menu) {
-            for (int i = 0; i < kTrayLimiterReleaseCount; i++) {
-                item = tray_menu_item_state(TRAY_CMD_LIMITER_RELEASE, flags, i);
-                AppendMenuA(rel_menu, tray_item_flags(item),
-                            LIMITER_ID_RELEASE_BASE + i, item.label);
-            }
-            AppendMenuA(lim_menu, MF_POPUP, (UINT_PTR)rel_menu, "Release");
+        ThemedMenuItem ceiling;
+        ceiling.label = L"Ceiling";
+        ceiling.submenu = std::move(ceil_menu);
+        lim_menu.push_back(std::move(ceiling));
+        std::vector<ThemedMenuItem> rel_menu;
+        for (int i = 0; i < kTrayLimiterReleaseCount; i++) {
+            item = tray_menu_item_state(TRAY_CMD_LIMITER_RELEASE, flags, i);
+            rel_menu.push_back(tray_menu_entry(item, LIMITER_ID_RELEASE_BASE + i));
         }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)lim_menu, "Output limiter");
+        ThemedMenuItem release;
+        release.label = L"Release";
+        release.submenu = std::move(rel_menu);
+        lim_menu.push_back(std::move(release));
+        ThemedMenuItem limiter;
+        limiter.label = L"Output limiter";
+        limiter.submenu = std::move(lim_menu);
+        menu.push_back(std::move(limiter));
     }
 
-    HMENU preset_menu = CreatePopupMenu();
-    if (preset_menu) {
+    {
+        std::vector<ThemedMenuItem> preset_menu;
         if (host.profiles) {
             for (size_t i = 0; i < host.profiles->size(); i++) {
-                bool current = host.profile && (*host.profiles)[i] == *host.profile;
-                UINT item_flags = MF_STRING | (current ? MF_CHECKED : 0);
-                std::wstring wlabel = tray_utf8_to_wide((*host.profiles)[i]);
-                AppendMenuW(preset_menu, item_flags, PROFILE_ID_BASE + (int)i, wlabel.c_str());
+                ThemedMenuItem e;
+                e.id = PROFILE_ID_BASE + (int)i;
+                e.label = tray_utf8_to_wide((*host.profiles)[i]);
+                e.checked = host.profile && (*host.profiles)[i] == *host.profile;
+                preset_menu.push_back(std::move(e));
             }
         }
-        AppendMenuA(preset_menu, MF_SEPARATOR, 0, nullptr);
+        tray_push_separator(preset_menu);
         item = tray_menu_item_state(TRAY_CMD_PRESETS, flags, 0);
-        AppendMenuA(preset_menu, tray_item_flags(item), TRAY_ID_PRESETS, item.label);
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Presets");
+        preset_menu.push_back(tray_menu_entry(item, TRAY_ID_PRESETS));
+        ThemedMenuItem presets;
+        presets.label = L"Presets";
+        presets.submenu = std::move(preset_menu);
+        menu.push_back(std::move(presets));
     }
 
     item = tray_menu_item_state(TRAY_CMD_RECORD, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_RECORD, item.label);
-
+    menu.push_back(tray_menu_entry(item, TRAY_ID_RECORD));
     item = tray_menu_item_state(TRAY_CMD_MIXER, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_MIXER, item.label);
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    menu.push_back(tray_menu_entry(item, TRAY_ID_MIXER));
+    tray_push_separator(menu);
     item = tray_menu_item_state(TRAY_CMD_QUIT, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_QUIT, item.label);
+    menu.push_back(tray_menu_entry(item, TRAY_ID_QUIT));
 
     POINT pt;
     GetCursorPos(&pt);
-    RECT work;
-    int x = pt.x;
-    int y = pt.y;
-    UINT menu_flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
-    if (SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
-        if (x < work.left + 4) x = work.left + 4;
-        if (x > work.right - 4) x = work.right - 4;
-        y = work.bottom - 4;
-        menu_flags |= TPM_BOTTOMALIGN | TPM_RIGHTALIGN;
-    }
     SetForegroundWindow(host.hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, menu_flags, x, y, host.hwnd, nullptr);
-    DestroyMenu(menu);
+    int cmd = (int)themed_menu_show(host.hwnd, menu, pt, 190);
     PostMessageA(host.hwnd, WM_NULL, 0, 0);
 
     dispatch_tray_command(host, cmd);

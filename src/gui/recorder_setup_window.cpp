@@ -8,6 +8,7 @@
 
 #include "audio_recorder.h"
 #include "recorder_setup_window.h"
+#include "themed_menu.h"
 #include "ui_text.h"
 #include "config_format.h"
 
@@ -353,9 +354,10 @@ static int item_at(int x, int y)
 
 static ULONGLONG g_setup_menu_closed_tick = 0;
 
-static int anchored_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
+static int anchored_menu(HWND hwnd, const std::vector<ThemedMenuItem>& items, int l, int t, int r,
+                         int b)
 {
-    if (!menu)
+    if (items.empty())
         return 0;
     if (g_setup_menu_closed_tick != 0 &&
         GetTickCount64() - g_setup_menu_closed_tick < 250)
@@ -365,38 +367,7 @@ static int anchored_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
     ClientToScreen(hwnd, &top_left);
     ClientToScreen(hwnd, &bottom_left);
 
-    int item_h = GetSystemMetrics(SM_CYMENU);
-    if (item_h <= 0)
-        item_h = 20;
-    int count = GetMenuItemCount(menu);
-    if (count < 1)
-        count = 1;
-    int menu_w = setup_px((float)(r - l));
-    int menu_h = item_h * count + 8;
-    NONCLIENTMETRICSW ncm{};
-    ncm.cbSize = sizeof(ncm);
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
-        HFONT font = CreateFontIndirectW(&ncm.lfMenuFont);
-        if (font) {
-            HDC dc = GetDC(hwnd);
-            HGDIOBJ old = SelectObject(dc, font);
-            int text_w = 0;
-            for (int i = 0; i < count; i++) {
-                wchar_t buf[256] = {};
-                if (GetMenuStringW(menu, i, buf, 256, MF_BYPOSITION) > 0) {
-                    SIZE sz{};
-                    if (GetTextExtentPoint32W(dc, buf, lstrlenW(buf), &sz) && sz.cx > text_w)
-                        text_w = sz.cx;
-                }
-            }
-            SelectObject(dc, old);
-            DeleteObject(font);
-            ReleaseDC(hwnd, dc);
-            if (text_w > 0)
-                menu_w = text_w + GetSystemMetrics(SM_CXMENUCHECK) + 32;
-        }
-    }
-
+    int menu_h = themed_menu_height(items);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     RECT work = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
@@ -405,8 +376,6 @@ static int anchored_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
         work = mi.rcWork;
     int gap = setup_px(8.0f);
     POINT pt = { bottom_left.x, bottom_left.y + gap };
-    if (pt.x + menu_w > work.right)
-        pt.x = work.right - menu_w;
     if (pt.x < work.left)
         pt.x = work.left;
     if (pt.y + menu_h > work.bottom) {
@@ -415,9 +384,7 @@ static int anchored_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
             pt.y = work.top;
     }
     SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD |
-                                            TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+    int cmd = (int)themed_menu_show(hwnd, items, pt, r - l);
     g_setup_menu_closed_tick = GetTickCount64();
     PostMessageA(hwnd, WM_NULL, 0, 0);
     return cmd;
@@ -429,28 +396,33 @@ static void open_app_menu(HWND hwnd)
         return;
     std::vector<RecorderAppInfo> apps;
     recorder_list_apps(&apps);
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
     const std::string current = recorder_app_exe();
-    AppendMenuW(menu, MF_STRING | (current.empty() ? MF_CHECKED : 0), kAppNone,
-                L"None (use source above)");
-    if (!apps.empty())
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    std::vector<ThemedMenuItem> menu;
+    auto add = [&menu](UINT id, const std::wstring& label, bool enabled = true,
+                       bool checked = false) {
+        ThemedMenuItem e;
+        e.id = id;
+        e.label = label;
+        e.enabled = enabled;
+        e.checked = checked;
+        menu.push_back(std::move(e));
+    };
+    add((UINT)kAppNone, L"None (use source above)", true, current.empty());
+    if (!apps.empty()) {
+        ThemedMenuItem sep;
+        sep.separator = true;
+        menu.push_back(std::move(sep));
+    }
     for (size_t i = 0; i < apps.size(); i++) {
         std::wstring label = wide_from_utf8(apps[i].name);
         if (label.empty())
             label = wide_from_utf8(apps[i].exe);
-        UINT flags = MF_STRING;
-        if (!current.empty() && apps[i].exe == current)
-            flags |= MF_CHECKED;
-        AppendMenuW(menu, flags, kAppsBase + (int)i, label.c_str());
+        add((UINT)kAppsBase + (UINT)i, label, true, !current.empty() && apps[i].exe == current);
     }
     if (apps.empty())
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No applications playing audio");
+        add(0, L"No applications playing audio", false);
     const int ry = row_y(0);
     int cmd = anchored_menu(hwnd, menu, app_l(), ry + 10, win_w() - 40, ry + 40);
-    DestroyMenu(menu);
     if (cmd == kAppNone && g_host.set_app) {
         g_host.set_app(std::string(), std::string());
         InvalidateRect(hwnd, nullptr, FALSE);

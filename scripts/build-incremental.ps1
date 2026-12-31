@@ -162,6 +162,7 @@ if ($Mode -ne 'setup') {
         'src\gui\recording_player.cpp', 'src\gui\recorder_setup_window.cpp', 'src\gui\rtk_audio.cpp',
         'src\gui\audio_recorder.cpp', 'src\gui\mixer_sessions.cpp', 'src\gui\mixer_window.cpp',
         'src\gui\ui_text.cpp', 'src\gui\tray.cpp', 'src\gui\lightlink.cpp',
+        'src\gui\themed_menu.cpp',
         'src\common\config_format.cpp', 'src\common\update_check.cpp', 'src\common\preset_utils.cpp')
     # Note: config_format.cpp is compiled twice with different flags (DLL vs GUI
     # set); both use the same object name only if flags match. Keep one object
@@ -218,6 +219,7 @@ if ($Mode -ne 'setup') {
         'src\gui\diagnostics_logic.cpp', 'src\gui\recording_player.cpp', 'src\gui\rtk_audio.cpp',
         'src\gui\audio_recorder.cpp', 'src\gui\mixer_sessions.cpp', 'src\tests\render_mixer.cpp',
         'src\tests\render_setup.cpp', 'src\gui\ui_text.cpp', 'src\gui\tray.cpp', 'src\gui\lightlink.cpp',
+        'src\gui\themed_menu.cpp',
         'src\common\config_format.cpp', 'src\common\update_check.cpp', 'src\common\preset_utils.cpp')
     $trObjs = Compile-Objects $trFiles $renderFlags 'test_render'
     $trExe = Join-Path $Build 'test_render.exe'

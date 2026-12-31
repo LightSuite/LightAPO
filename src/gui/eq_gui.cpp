@@ -45,6 +45,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "recorder_setup_window.h"
 #include "ui_text.h"
 #include "ui_scale.h"
+#include "themed_menu.h"
 #include "lightlink.h"
 
 #ifdef _MSC_VER
@@ -1687,9 +1688,28 @@ static void handle_profile_cmd(HWND hwnd, int cmd)
 
 static ULONGLONG g_popup_closed_tick = 0;
 
-static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
+static void push_menu_separator(std::vector<ThemedMenuItem>& items)
 {
-    if (!menu)
+    ThemedMenuItem sep;
+    sep.separator = true;
+    items.push_back(std::move(sep));
+}
+
+static void push_menu_item(std::vector<ThemedMenuItem>& items, UINT id, const std::wstring& label,
+                           bool enabled = true, bool checked = false)
+{
+    ThemedMenuItem e;
+    e.id = id;
+    e.label = label;
+    e.enabled = enabled;
+    e.checked = checked;
+    items.push_back(std::move(e));
+}
+
+static int show_anchored_popup_menu(HWND hwnd, const std::vector<ThemedMenuItem>& items, int l,
+                                    int t, int r, int b)
+{
+    if (items.empty())
         return 0;
     // The click that dismisses an open menu must not immediately reopen it.
     if (g_popup_closed_tick != 0 && GetTickCount64() - g_popup_closed_tick < 250)
@@ -1699,38 +1719,7 @@ static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, 
     ClientToScreen(hwnd, &top_left);
     ClientToScreen(hwnd, &bottom_left);
 
-    int item_h = GetSystemMetrics(SM_CYMENU);
-    if (item_h <= 0)
-        item_h = 20;
-    int count = GetMenuItemCount(menu);
-    if (count < 1)
-        count = 1;
-    int menu_w = px((float)(r - l));
-    int menu_h = item_h * count + 8;
-    NONCLIENTMETRICSW ncm{};
-    ncm.cbSize = sizeof(ncm);
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
-        HFONT font = CreateFontIndirectW(&ncm.lfMenuFont);
-        if (font) {
-            HDC dc = GetDC(hwnd);
-            HGDIOBJ old = SelectObject(dc, font);
-            int text_w = 0;
-            for (int i = 0; i < count; i++) {
-                wchar_t buf[256] = {};
-                if (GetMenuStringW(menu, i, buf, 256, MF_BYPOSITION) > 0) {
-                    SIZE sz{};
-                    if (GetTextExtentPoint32W(dc, buf, lstrlenW(buf), &sz) && sz.cx > text_w)
-                        text_w = sz.cx;
-                }
-            }
-            SelectObject(dc, old);
-            DeleteObject(font);
-            ReleaseDC(hwnd, dc);
-            if (text_w > 0)
-                menu_w = text_w + GetSystemMetrics(SM_CXMENUCHECK) + 32;
-        }
-    }
-
+    int menu_h = themed_menu_height(items);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     RECT work = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
@@ -1740,8 +1729,6 @@ static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, 
 
     int gap = px(8.0f);
     POINT pt = { bottom_left.x, bottom_left.y + gap };
-    if (pt.x + menu_w > work.right)
-        pt.x = work.right - menu_w;
     if (pt.x < work.left)
         pt.x = work.left;
     if (pt.y + menu_h > work.bottom) {
@@ -1750,8 +1737,7 @@ static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, 
             pt.y = work.top;
     }
     SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+    int cmd = (int)themed_menu_show(hwnd, items, pt, r - l);
     g_popup_closed_tick = GetTickCount64();
     PostMessageA(hwnd, WM_NULL, 0, 0);
     return cmd;
@@ -1759,37 +1745,33 @@ static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, 
 
 static void show_profile_menu(HWND hwnd)
 {
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
+    std::vector<ThemedMenuItem> menu;
     for (size_t i = 0; i < g_profiles.size(); i++) {
-        UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
-        std::wstring wlabel = utf8_to_wide(g_profiles[i]);
-        AppendMenuW(menu, flags, PROFILE_ID_BASE + (int)i, wlabel.c_str());
+        push_menu_item(menu, PROFILE_ID_BASE + (int)i, utf8_to_wide(g_profiles[i]), true,
+                       g_profiles[i] == g_profile);
     }
     list_history_files(g_profile);
-    HMENU hist_menu = CreatePopupMenu();
-    if (hist_menu) {
-        if (g_history_files.empty()) {
-            AppendMenuA(hist_menu, MF_STRING | MF_GRAYED, 0, "(no snapshots)");
-        } else {
-            std::vector<PresetHistoryEntry> entries = build_preset_history(g_profile, g_history_files);
-            for (int i = 0; i < (int)entries.size(); i++) {
-                std::wstring wlabel = utf8_to_wide(entries[i].label);
-                AppendMenuW(hist_menu, MF_STRING, HISTORY_ID_BASE + i, wlabel.c_str());
-            }
+    std::vector<ThemedMenuItem> hist_menu;
+    if (g_history_files.empty()) {
+        push_menu_item(hist_menu, 0, L"(no snapshots)", false);
+    } else {
+        std::vector<PresetHistoryEntry> entries = build_preset_history(g_profile, g_history_files);
+        for (int i = 0; i < (int)entries.size(); i++) {
+            push_menu_item(hist_menu, HISTORY_ID_BASE + i, utf8_to_wide(entries[i].label));
         }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)hist_menu, "Snapshots");
     }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE, "Save preset");
-    AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE_AS, "Save as new preset...");
-    UINT ro = (g_profile == "Default") ? MF_GRAYED : 0;
-    AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_RENAME, "Rename preset...");
-    AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_DELETE, "Delete preset");
+    ThemedMenuItem snapshots;
+    snapshots.label = L"Snapshots";
+    snapshots.submenu = std::move(hist_menu);
+    menu.push_back(std::move(snapshots));
+    push_menu_separator(menu);
+    push_menu_item(menu, PROFILE_ID_SAVE, L"Save preset");
+    push_menu_item(menu, PROFILE_ID_SAVE_AS, L"Save as new preset...");
+    const bool ro = g_profile == "Default";
+    push_menu_item(menu, PROFILE_ID_RENAME, L"Rename preset...", !ro);
+    push_menu_item(menu, PROFILE_ID_DELETE, L"Delete preset", !ro);
 
     int cmd = show_anchored_popup_menu(hwnd, menu, kProfileL, kProfileT, profile_r(), kProfileB);
-    DestroyMenu(menu);
     handle_profile_cmd(hwnd, cmd);
 }
 
@@ -2691,19 +2673,14 @@ static void show_mic_format_menu(HWND hwnd)
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
+    std::vector<ThemedMenuItem> menu;
     for (size_t i = 0; i < g_mic_formats.size(); i++) {
         std::string label = mic_format_label(g_mic_formats[i]);
-        UINT flags = MF_STRING;
-        if (g_mic_format_ok && mic_format_same(g_mic_formats[i], g_mic_format))
-            flags |= MF_CHECKED;
-        AppendMenuA(menu, flags, FORMAT_ID_BASE + (int)i, label.c_str());
+        bool checked = g_mic_format_ok && mic_format_same(g_mic_formats[i], g_mic_format);
+        push_menu_item(menu, FORMAT_ID_BASE + (int)i, utf8_to_wide(label), true, checked);
     }
     int cmd = show_anchored_popup_menu(hwnd, menu, kMicFmtFieldL, kMicFmtFieldT,
                                        kMicFmtFieldR, kMicFmtFieldB);
-    DestroyMenu(menu);
     if (cmd >= FORMAT_ID_BASE && cmd < FORMAT_ID_BASE + (int)g_mic_formats.size())
         set_mic_format_by_index(hwnd, cmd - FORMAT_ID_BASE);
 }
@@ -4022,25 +3999,18 @@ static void show_jack_role_menu(HWND hwnd, int pin_index)
     unsigned current = g_conn_pins[pin_index].role;
     unsigned mask = g_conn_pins[pin_index].supported_mask;
     static const unsigned kRoles[] = { 0, 1, 2, 4, 5, 6, 7 };
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    int added = 0;
+    std::vector<ThemedMenuItem> menu;
     for (unsigned role : kRoles) {
         if ((mask & (1u << role)) == 0 && role != current)
             continue;
-        UINT flags = MF_STRING | (role == current ? MF_CHECKED : 0);
-        AppendMenuA(menu, flags, JACK_ROLE_ID_BASE + (int)role, rtk_role_name(role));
-        added++;
+        push_menu_item(menu, JACK_ROLE_ID_BASE + (int)role, utf8_to_wide(rtk_role_name(role)),
+                       true, role == current);
     }
-    if (added == 0) {
-        DestroyMenu(menu);
+    if (menu.empty())
         return;
-    }
     int l = 0, t = 0, r = 0, b = 0;
     connector_jack_rect(pin_index, &l, &t, &r, &b);
     int cmd = show_anchored_popup_menu(hwnd, menu, l, t, r, b);
-    DestroyMenu(menu);
     if (cmd >= JACK_ROLE_ID_BASE && cmd < JACK_ROLE_ID_BASE + 8) {
         unsigned role = (unsigned)(cmd - JACK_ROLE_ID_BASE);
         if (rtk_retask_jack(widget, role)) {
@@ -5968,6 +5938,31 @@ static void load_theme(int force_dark = -1)
     g_theme.green = blend_color(g_theme.green, g_theme.accent, 0.20f);
     g_theme.yellow = blend_color(g_theme.yellow, g_theme.accent, 0.20f);
     g_theme.red = blend_color(g_theme.red, g_theme.accent, 0.20f);
+
+    // Flat Win11 popup menu tokens (light near-white / dark #2C2C2C, hairline border).
+    if (g_dark) {
+        g_theme.menu_text = RGB(242, 242, 242);
+        g_theme.menu_bg = blend_color(RGB(44, 44, 44), g_theme.accent, 0.015f);
+        g_theme.menu_border =
+            blend_color(blend_color(g_theme.menu_bg, g_theme.menu_text, 0.07f), g_theme.accent,
+                        0.01f);
+        g_theme.menu_hover = blend_color(RGB(62, 64, 67), g_theme.accent, 0.12f);
+        g_theme.menu_sep = blend_color(g_theme.menu_bg, g_theme.menu_text, 0.085f);
+        g_theme.menu_disabled = RGB(124, 124, 124);
+        g_theme.menu_shortcut = RGB(160, 160, 160);
+        g_theme.menu_check = g_theme.accent;
+    } else {
+        g_theme.menu_text = RGB(26, 26, 26);
+        g_theme.menu_bg = blend_color(RGB(250, 250, 250), g_theme.accent, 0.01f);
+        g_theme.menu_border =
+            blend_color(blend_color(g_theme.menu_bg, g_theme.menu_text, 0.085f), g_theme.accent,
+                        0.01f);
+        g_theme.menu_hover = blend_color(RGB(240, 240, 240), g_theme.accent, 0.10f);
+        g_theme.menu_sep = blend_color(g_theme.menu_bg, g_theme.menu_text, 0.085f);
+        g_theme.menu_disabled = RGB(160, 160, 160);
+        g_theme.menu_shortcut = RGB(96, 96, 96);
+        g_theme.menu_check = g_theme.accent;
+    }
 }
 
 // Title bar matching the window. Loaded at run time; ignored on older Windows.
@@ -6065,6 +6060,7 @@ static void create_gdi_objects()
     g_header_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
     g_button_font = make_font(13, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
     g_icon_font = make_font(12, FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets");
+    themed_menu_set_style(&g_theme, g_font, g_small_font, g_icon_font, g_scale);
 }
 
 static void destroy_gdi_objects()
