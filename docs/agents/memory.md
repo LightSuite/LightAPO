@@ -3,6 +3,7 @@
 Floating memory: newest entries first. Format: `date | user intent | summary of work done | commit`.
 Keep at most 30 entries; archive older entries under `docs/agents/history/`.
 
+- 2026-12-30 | Release v1.4.12 | Version bump 1.4.11→1.4.12; themed_menu: native DWM rounded corners/border, submenus open on hover (150 ms) and navigate back/forth between levels without closing (Escape unwinds one level, leaf selection propagates); BUILD_OK; release-local package hash/PID recorded after packaging | pending
 - 2026-12-30 | Release v1.4.11 (Settings two-column spacing + topmost menus) | Restored Settings vertical rhythm in `eq_gui.cpp`: two-column toggle grid (6+5 rows, 444 px columns), card gap 12, card padding 16, row pitch 44 (label 14 at +2, desc 12 at +26 with ellipsis, 40x20 toggle centered), ready/preset/update/about padded cards, bottom margin 16 and client height 840; single `setting_row_at` layout source; themed popup is `WS_EX_TOPMOST` and positions against `rcMonitor` (cursor anchor, flips left/up on overflow, no work-area clamp); version 1.4.10→1.4.11 in app/setup manifests; settings render 6/0 + flows main_nav/settings_readiness; tests green | pending
 
 - 2026-12-30 | Release v1.4.10 | Version bumped 1.4.9→1.4.10 (`app_version.h`, setup/app manifests); ships Win11 custom popup menus (tray/profile/mic-format/jack-role/recorder app) with cursor/taskbar `rcWork` positioning clamp; release-local package + quiet setup local install/relaunch | pending

@@ -83,6 +83,13 @@ struct MenuPopupState {
     int anim_to_y = 0;
     UINT result = 0;
     HWND hwnd = nullptr;
+    // Hover-submenu navigation: 1 = selected, 2 = dismissed (all), 3 = back.
+    int close_reason = 0;
+    int pending_submenu = -1;
+    int open_submenu_index = -1;
+    RECT parent_rect{};
+    bool has_parent_rect = false;
+    bool last_inside_self = false;
 
     int item_at(POINT pt) const
     {
@@ -287,6 +294,9 @@ const wchar_t* menu_class_name()
     return L"LightAPO.ThemedMenu";
 }
 
+UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen_pt,
+              int min_width, const RECT* parent_rect, int* close_reason);
+
 void menu_activate_submenu(HWND hwnd, MenuPopupState& st, int index)
 {
     if (!st.items || index < 0 || index >= (int)st.items->size())
@@ -294,14 +304,32 @@ void menu_activate_submenu(HWND hwnd, MenuPopupState& st, int index)
     const ThemedMenuItem& e = (*st.items)[index];
     if (!e.has_submenu())
         return;
+    KillTimer(hwnd, 2);
+    st.pending_submenu = -1;
     const RECT& row = st.hit_rects[index];
     POINT screen_left{0, 0};
     ClientToScreen(hwnd, &screen_left);
     POINT anchor{screen_left.x + st.width - sc(2), screen_left.y + row.top - sc(4)};
+    RECT parent_rect{};
+    const bool has_parent = GetWindowRect(hwnd, &parent_rect) != FALSE;
     st.child_open = true;
-    const UINT child_cmd = themed_menu_show(st.owner, e.submenu, anchor, 160);
+    st.open_submenu_index = index;
+    int child_reason = 2;
+    const UINT child_cmd = menu_run(st.owner, e.submenu, anchor, 160,
+                                    has_parent ? &parent_rect : nullptr, &child_reason);
     st.child_open = false;
+    st.open_submenu_index = -1;
+    if (child_reason == 3) {
+        // Back to this parent (hover/Left/Esc in child): keep the chain open.
+        if (IsWindow(hwnd)) {
+            SetCapture(hwnd);
+            SetFocus(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return;
+    }
     st.result = child_cmd;
+    st.close_reason = child_reason == 1 ? 1 : 2;
     st.done = true;
     if (IsWindow(hwnd))
         DestroyWindow(hwnd);
@@ -327,6 +355,18 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         menu_paint_window(hwnd, *st);
         return 0;
     case WM_TIMER: {
+        if (wparam == 2) {
+            if (!st->child_open && st->pending_submenu >= 0 &&
+                st->hover == st->pending_submenu) {
+                const int idx = st->pending_submenu;
+                KillTimer(hwnd, 2);
+                st->pending_submenu = -1;
+                if (idx >= 0 && idx < (int)st->items->size() &&
+                    (*st->items)[idx].enabled && (*st->items)[idx].has_submenu())
+                    menu_activate_submenu(hwnd, *st, idx);
+            }
+            return 0;
+        }
         if (wparam != 1 || !st->animating)
             return 0;
         const uint64_t elapsed = GetTickCount64() - st->anim_start;
@@ -346,9 +386,22 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     }
     case WM_MOUSEMOVE: {
+        POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        const bool inside_self = pt.x >= 0 && pt.y >= 0 && pt.x < st->width && pt.y < st->height;
+        const bool was_inside = st->last_inside_self;
+        st->last_inside_self = inside_self;
+        if (!st->child_open && st->has_parent_rect && was_inside && !inside_self) {
+            POINT spt = pt;
+            ClientToScreen(hwnd, &spt);
+            if (PtInRect(&st->parent_rect, spt)) {
+                st->close_reason = 3;
+                st->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+        }
         if (st->child_open)
             return 0;
-        POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         const int idx = st->item_at(pt);
         const int hover = (idx >= 0 && !(*st->items)[idx].separator && (*st->items)[idx].enabled)
                               ? idx
@@ -356,6 +409,15 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         if (hover != st->hover) {
             st->hover = hover;
             InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (hover >= 0 && (*st->items)[hover].has_submenu()) {
+            if (st->pending_submenu != hover) {
+                st->pending_submenu = hover;
+                SetTimer(hwnd, 2, 150, nullptr);
+            }
+        } else {
+            st->pending_submenu = -1;
+            KillTimer(hwnd, 2);
         }
         return 0;
     }
@@ -367,6 +429,17 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         const int idx = st->item_at(pt);
         if (msg == WM_RBUTTONDOWN || idx < 0 || !(*st->items)[idx].enabled ||
             (*st->items)[idx].separator) {
+            if (st->has_parent_rect) {
+                POINT spt = pt;
+                ClientToScreen(hwnd, &spt);
+                if (PtInRect(&st->parent_rect, spt)) {
+                    st->close_reason = 3;
+                    st->done = true;
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+            }
+            st->close_reason = 2;
             st->done = true;
             DestroyWindow(hwnd);
             return 0;
@@ -388,6 +461,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 return 0;
             }
             st->result = (*st->items)[idx].id;
+            st->close_reason = 1;
             st->done = true;
             DestroyWindow(hwnd);
             return 0;
@@ -401,12 +475,20 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             return 0;
         switch (wparam) {
         case VK_ESCAPE:
+            st->close_reason = st->has_parent_rect ? 3 : 2;
             st->done = true;
             DestroyWindow(hwnd);
             return 0;
         case VK_UP:
         case VK_DOWN:
             st->hover = st->step_enabled(st->hover, wparam == VK_DOWN ? 1 : -1);
+            if (st->hover >= 0 && (*st->items)[st->hover].has_submenu()) {
+                st->pending_submenu = st->hover;
+                SetTimer(hwnd, 2, 150, nullptr);
+            } else {
+                st->pending_submenu = -1;
+                KillTimer(hwnd, 2);
+            }
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case VK_RIGHT:
@@ -415,6 +497,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 menu_activate_submenu(hwnd, *st, st->hover);
             return 0;
         case VK_LEFT:
+            st->close_reason = st->has_parent_rect ? 3 : 2;
             st->done = true;
             DestroyWindow(hwnd);
             return 0;
@@ -425,6 +508,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                     menu_activate_submenu(hwnd, *st, st->hover);
                 } else {
                     st->result = (*st->items)[st->hover].id;
+                    st->close_reason = 1;
                     st->done = true;
                     DestroyWindow(hwnd);
                 }
@@ -435,21 +519,28 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         }
     case WM_CAPTURECHANGED:
         if (!st->child_open && !st->done) {
+            st->close_reason = 2;
             st->done = true;
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
         return 0;
     case WM_ACTIVATE:
         if (LOWORD(wparam) == WA_INACTIVE && !st->child_open && !st->done) {
+            st->close_reason = 2;
             st->done = true;
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
         return 0;
     case WM_CLOSE:
+        if (!st->close_reason)
+            st->close_reason = 2;
         st->done = true;
+        KillTimer(hwnd, 2);
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        KillTimer(hwnd, 1);
+        KillTimer(hwnd, 2);
         st->done = true;
         st->hwnd = nullptr;
         return 0;
@@ -498,16 +589,36 @@ int themed_menu_height(const std::vector<ThemedMenuItem>& items)
     return height;
 }
 
-UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen_pt,
-                      int min_width)
+bool menu_dwm_set(HWND hwnd, DWORD attribute, DWORD value)
 {
-    if (items.empty() || !g_menu_theme)
+    using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static Fn fn = []() -> Fn {
+        HMODULE m = LoadLibraryW(L"dwmapi.dll");
+        return m ? reinterpret_cast<Fn>(
+                       reinterpret_cast<void*>(GetProcAddress(m, "DwmSetWindowAttribute")))
+                 : nullptr;
+    }();
+    return fn && SUCCEEDED(fn(hwnd, attribute, &value, sizeof(value)));
+}
+
+namespace {
+
+UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen_pt,
+              int min_width, const RECT* parent_rect, int* close_reason)
+{
+    if (items.empty() || !g_menu_theme) {
+        if (close_reason) *close_reason = 2;
         return 0;
+    }
     ensure_menu_class();
     MenuPopupState st;
     st.owner = owner;
     st.theme = g_menu_theme;
     st.items = &items;
+    if (parent_rect) {
+        st.has_parent_rect = true;
+        st.parent_rect = *parent_rect;
+    }
     menu_layout(items, min_width, st.width, st.height, st.hit_rects);
 
     HMONITOR mon = MonitorFromPoint(screen_pt, MONITOR_DEFAULTTONEAREST);
@@ -534,8 +645,15 @@ UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POIN
     HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, menu_class_name(), L"", WS_POPUP,
                                 x, y, st.width, st.height, owner, nullptr, GetModuleHandleW(nullptr),
                                 &st);
-    if (!hwnd)
+    if (!hwnd) {
+        if (close_reason) *close_reason = 2;
         return 0;
+    }
+    /* Native Win11 rounded contour + soft DWM shadow (smooth curve like the
+     * rest of the Light family); the painted GDI+ surface stays as fallback. */
+    menu_dwm_set(hwnd, 33, 2); /* DWMWA_WINDOW_CORNER_PREFERENCE = ROUND */
+    if (st.theme)
+        menu_dwm_set(hwnd, 34, static_cast<DWORD>(st.theme->menu_border));
     if (system_animations_enabled()) {
         const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
@@ -554,6 +672,12 @@ UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POIN
     }
     SetCapture(hwnd);
     SetFocus(hwnd);
+    {
+        POINT cur{};
+        GetCursorPos(&cur);
+        st.last_inside_self = cur.x >= x && cur.x < x + st.width && cur.y >= y &&
+                              cur.y < y + st.height;
+    }
     MSG msg{};
     while (!st.done && IsWindow(hwnd)) {
         const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
@@ -568,7 +692,20 @@ UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POIN
     if (IsWindow(hwnd)) {
         if (st.animating)
             KillTimer(hwnd, 1);
+        KillTimer(hwnd, 2);
         DestroyWindow(hwnd);
     }
+    if (close_reason)
+        *close_reason = st.close_reason ? st.close_reason : (st.result ? 1 : 2);
     return st.result;
+}
+
+}  // namespace
+
+UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen_pt,
+                      int min_width)
+{
+    int reason = 2;
+    const UINT id = menu_run(owner, items, screen_pt, min_width, nullptr, &reason);
+    return reason == 1 ? id : 0;
 }
