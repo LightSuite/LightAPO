@@ -89,7 +89,10 @@ struct MenuPopupState {
     int open_submenu_index = -1;
     RECT parent_rect{};
     bool has_parent_rect = false;
-    bool last_inside_self = false;
+    RECT anchor_rect{};  // parent row that opened this submenu (screen coords)
+    POINT open_cursor{};
+    bool mouse_moved = false;
+    bool leave_armed = false;
 
     int item_at(POINT pt) const
     {
@@ -295,7 +298,24 @@ const wchar_t* menu_class_name()
 }
 
 UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen_pt,
-              int min_width, const RECT* parent_rect, int* close_reason);
+              int min_width, const RECT* parent_rect, const RECT* anchor_rect,
+              int* close_reason);
+
+bool is_menu_window(HWND hwnd)
+{
+    wchar_t name[64]{};
+    return hwnd && GetClassNameW(hwnd, name, 64) && lstrcmpW(name, menu_class_name()) == 0;
+}
+
+// True when the cursor is over an ancestor menu, away from the row that opened this one.
+bool menu_cursor_left_branch(HWND hwnd, const MenuPopupState& st)
+{
+    POINT cur{};
+    if (!st.has_parent_rect || !GetCursorPos(&cur) || PtInRect(&st.anchor_rect, cur))
+        return false;
+    const HWND under = WindowFromPoint(cur);
+    return under != hwnd && is_menu_window(under);
+}
 
 void menu_activate_submenu(HWND hwnd, MenuPopupState& st, int index)
 {
@@ -312,11 +332,14 @@ void menu_activate_submenu(HWND hwnd, MenuPopupState& st, int index)
     POINT anchor{screen_left.x + st.width - sc(2), screen_left.y + row.top - sc(4)};
     RECT parent_rect{};
     const bool has_parent = GetWindowRect(hwnd, &parent_rect) != FALSE;
+    const RECT anchor_row{parent_rect.left, screen_left.y + row.top, parent_rect.right,
+                          screen_left.y + row.bottom};
     st.child_open = true;
     st.open_submenu_index = index;
     int child_reason = 2;
     const UINT child_cmd = menu_run(st.owner, e.submenu, anchor, 160,
-                                    has_parent ? &parent_rect : nullptr, &child_reason);
+                                    has_parent ? &parent_rect : nullptr, &anchor_row,
+                                    &child_reason);
     st.child_open = false;
     st.open_submenu_index = -1;
     if (child_reason == 3) {
@@ -325,6 +348,15 @@ void menu_activate_submenu(HWND hwnd, MenuPopupState& st, int index)
             SetCapture(hwnd);
             SetFocus(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
+            // Resync hover with the cursor, which may already be on another item.
+            POINT cur{};
+            if (!st.done && GetCursorPos(&cur)) {
+                const HWND under = WindowFromPoint(cur);
+                POINT pt = cur;
+                ScreenToClient(hwnd, &pt);
+                if (is_menu_window(under) && !(under == hwnd && st.item_at(pt) == index))
+                    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
+            }
         }
         return;
     }
@@ -367,6 +399,16 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             }
             return 0;
         }
+        if (wparam == 3) {
+            KillTimer(hwnd, 3);
+            st->leave_armed = false;
+            if (!st->child_open && menu_cursor_left_branch(hwnd, *st)) {
+                st->close_reason = 3;
+                st->done = true;
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
         if (wparam != 1 || !st->animating)
             return 0;
         const uint64_t elapsed = GetTickCount64() - st->anim_start;
@@ -387,21 +429,21 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     }
     case WM_MOUSEMOVE: {
         POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        const bool inside_self = pt.x >= 0 && pt.y >= 0 && pt.x < st->width && pt.y < st->height;
-        const bool was_inside = st->last_inside_self;
-        st->last_inside_self = inside_self;
-        if (!st->child_open && st->has_parent_rect && was_inside && !inside_self) {
-            POINT spt = pt;
-            ClientToScreen(hwnd, &spt);
-            if (PtInRect(&st->parent_rect, spt)) {
-                st->close_reason = 3;
-                st->done = true;
-                DestroyWindow(hwnd);
-                return 0;
+        // Ignore the synthetic move Windows sends when a popup appears under a still cursor.
+        POINT cur{};
+        GetCursorPos(&cur);
+        if (cur.x != st->open_cursor.x || cur.y != st->open_cursor.y)
+            st->mouse_moved = true;
+        // Short delay so a diagonal move toward the submenu does not close it.
+        if (st->mouse_moved && menu_cursor_left_branch(hwnd, *st)) {
+            if (!st->leave_armed) {
+                st->leave_armed = true;
+                SetTimer(hwnd, 3, 200, nullptr);
             }
+        } else if (st->leave_armed) {
+            st->leave_armed = false;
+            KillTimer(hwnd, 3);
         }
-        if (st->child_open)
-            return 0;
         const int idx = st->item_at(pt);
         const int hover = (idx >= 0 && !(*st->items)[idx].separator && (*st->items)[idx].enabled)
                               ? idx
@@ -541,6 +583,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_DESTROY:
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
+        KillTimer(hwnd, 3);
         st->done = true;
         st->hwnd = nullptr;
         return 0;
@@ -604,7 +647,8 @@ bool menu_dwm_set(HWND hwnd, DWORD attribute, DWORD value)
 namespace {
 
 UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen_pt,
-              int min_width, const RECT* parent_rect, int* close_reason)
+              int min_width, const RECT* parent_rect, const RECT* anchor_rect,
+              int* close_reason)
 {
     if (items.empty() || !g_menu_theme) {
         if (close_reason) *close_reason = 2;
@@ -619,6 +663,9 @@ UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen
         st.has_parent_rect = true;
         st.parent_rect = *parent_rect;
     }
+    if (anchor_rect)
+        st.anchor_rect = *anchor_rect;
+    GetCursorPos(&st.open_cursor);
     menu_layout(items, min_width, st.width, st.height, st.hit_rects);
 
     HMONITOR mon = MonitorFromPoint(screen_pt, MONITOR_DEFAULTTONEAREST);
@@ -630,9 +677,9 @@ UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen
     int x = screen_pt.x;
     int y = screen_pt.y;
     if (x + st.width > bounds.right)
-        x = screen_pt.x - st.width;
+        x = parent_rect ? parent_rect->left - st.width + sc(2) : screen_pt.x - st.width;
     if (y + st.height > bounds.bottom)
-        y = screen_pt.y - st.height;
+        y = anchor_rect ? anchor_rect->bottom + sc(4) - st.height : screen_pt.y - st.height;
     if (x < bounds.left)
         x = bounds.left;
     if (y < bounds.top)
@@ -672,12 +719,6 @@ UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen
     }
     SetCapture(hwnd);
     SetFocus(hwnd);
-    {
-        POINT cur{};
-        GetCursorPos(&cur);
-        st.last_inside_self = cur.x >= x && cur.x < x + st.width && cur.y >= y &&
-                              cur.y < y + st.height;
-    }
     MSG msg{};
     while (!st.done && IsWindow(hwnd)) {
         const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
@@ -706,6 +747,6 @@ UINT themed_menu_show(HWND owner, const std::vector<ThemedMenuItem>& items, POIN
                       int min_width)
 {
     int reason = 2;
-    const UINT id = menu_run(owner, items, screen_pt, min_width, nullptr, &reason);
+    const UINT id = menu_run(owner, items, screen_pt, min_width, nullptr, nullptr, &reason);
     return reason == 1 ? id : 0;
 }
