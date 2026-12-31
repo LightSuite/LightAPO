@@ -315,14 +315,14 @@ static std::vector<RenderLabelProbe> probes_settings()
     add(L"system readiness", 44, 98, 200, 114);
     add(L"readiness status", 44, 118, 400, 136);
     add(L"readiness detail", 44, 142, 400, 156);
-    add(L"desktop shortcut", 44, 314, 280, 330);
-    add(L"start menu shortcut", 44, 358, 280, 374);
-    add(L"updates card", 44, 634, 250, 650);
-    add(L"update status", 44, 654, 400, 674);
-    add(L"copy report", 770, 654, 902, 684);
-    add(L"about credits", 44, 748, 250, 764);
-    add(L"created by", 44, 792, 400, 808);
-    add(L"github link", 750, 766, 910, 790);
+    add(L"startup group", 32, 214, 220, 234);
+    add(L"audio group", 32, 386, 240, 406);
+    add(L"window group", 502, 214, 720, 234);
+    add(L"updates group", 502, 490, 720, 510);
+    add(L"preset contents", 44, 630, 280, 650);
+    add(L"updates card", 44, 710, 250, 726);
+    add(L"update status", 44, 728, 400, 748);
+    add(L"copy report", 770, 728, 902, 758);
     return v;
 }
 
@@ -797,15 +797,12 @@ static void flow_settings_readiness(const std::wstring& out, FlowSummary& sum)
                  UX_EXPECT(rep, g_view == 1, "Settings opens");
                  UX_EXPECT(rep, readiness_all_ok(readiness_snapshot()),
                            "fake readiness reports all checks passed");
-                 const int row_x = 400;
-                 const int desktop_y = kSetRowY + 2 * kSetRowH + kSetRowH / 2;
-                 flow_main_click(row_x, desktop_y);
-                 UX_EXPECT(rep, g_fake_shortcut_desktop, "Desktop shortcut toggle creates user shortcut");
-                 const int startmenu_y = kSetRowY + 3 * kSetRowH + kSetRowH / 2;
-                 flow_main_click(row_x, startmenu_y);
-                 UX_EXPECT(rep, g_fake_shortcut_start_menu, "Start Menu shortcut toggle creates user shortcut");
-                 flow_main_click(row_x, desktop_y);
-                 UX_EXPECT(rep, !g_fake_shortcut_desktop, "Desktop shortcut toggle removes user shortcut");
+                 const int startup_y = kSetGridY + kSetRowsOffset + kSetRowH / 2;
+                 UX_EXPECT(rep, setting_row_at(100, startup_y) == 2,
+                           "Startup group hit-test resolves start with Windows row");
+                 const int window_y = kSetGridY + kSetRowsOffset + kSetRowH / 2;
+                 UX_EXPECT(rep, setting_row_at(kSetRightX + 100, window_y) == 3,
+                           "Window group hit-test resolves minimize to tray row");
                  flow_main_click((kRepairBtnL + kRepairBtnR) / 2,
                                  (kRepairBtnT + kRepairBtnB) / 2);
                  UX_EXPECT(rep, g_test_repair_launches == 0, "DEV blocks repair launch");

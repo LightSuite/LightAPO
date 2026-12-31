@@ -121,6 +121,17 @@ Requires Visual Studio with **Desktop development with C++** (x64).
 .\scripts\release-local.ps1 -BackupDir <dir>   # build + test_engine + test_com + package + local install
 ```
 
+To build, install, verify and launch the current production version locally:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-local-run.ps1
+```
+
+This closes the running app, runs the local release build and tests, packages the artifacts, installs the production build (showing UAC when needed), verifies the installed executable's SHA-256, and leaves the installed app running.
+
+LightAPO's quiet installer restarts the Windows Audio service while updating the APO.
+
+
 ## Notes
 
 - **Compatibility:** Windows 10 22H2 and Windows 11, x64.

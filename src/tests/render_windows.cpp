@@ -673,11 +673,14 @@ std::vector<RenderLabelProbe> expected_labels(const wchar_t* screen, const wchar
         add(L"system readiness", 44, 98, 200, 114);
         add(L"readiness status", 44, 118, 400, 136);
         add(L"readiness detail", 44, 142, 400, 156);
-        add(L"desktop shortcut", 44, 314, 280, 330);
-        add(L"start menu shortcut", 44, 358, 280, 374);
-        add(L"updates card", 44, 634, 250, 650);
-        add(L"update status", 44, 654, 400, 674);
-        add(L"copy report", 770, 654, 902, 684);
+        add(L"startup group", 32, 214, 220, 234);
+        add(L"audio group", 32, 386, 240, 406);
+        add(L"window group", 502, 214, 720, 234);
+        add(L"updates group", 502, 490, 720, 510);
+        add(L"preset contents", 44, 630, 280, 650);
+        add(L"updates card", 44, 710, 250, 726);
+        add(L"update status", 44, 728, 400, 748);
+        add(L"copy report", 770, 728, 902, 758);
         return v;
     }
     if (wcscmp(screen, L"microphone") == 0) {

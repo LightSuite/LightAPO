@@ -168,35 +168,56 @@ static const int kRepairBtnL = 812;
 static const int kRepairBtnT = 116;
 static const int kRepairBtnR = 916;
 static const int kRepairBtnB = 152;
-static const int kSetCardY = 198;
-static const int kSetCardH = 418;
-static const int kSetRowX = 28;
-static const int kSetRowY = 200;
-static const int kSetRowW = 904;
-static const int kSetRowH = 46;
+static const int kSetGridY = 202;
+static const int kSetColumnGap = 12;
+static const int kSetColumnW = (kCardW - kSetColumnGap) / 2;
+static const int kSetRightX = kCardX + kSetColumnW + kSetColumnGap;
+static const int kSetRowsOffset = 40;
+static const int kSetRowH = 52;
 static const int kSetRowCount = 9;
-static const int kPresetCardY = 624;
+static const int kSetRowX = 28; // Connector popup hover inset; separate from Settings cards.
+static const int kSetRowW = 904;
+struct SettingGroupLayout {
+    const char* title;
+    int x;
+    int y;
+    int width;
+    int row_count;
+    int row_indices[4];
+};
+static const int kSetTwoRowCardH = 56 + 2 * kSetRowH;
+static const int kSetFourRowCardH = 56 + 4 * kSetRowH;
+static const SettingGroupLayout kSettingGroups[] = {
+    { "Startup", kCardX, kSetGridY, kSetColumnW, 2, { 2, 5, -1, -1 } },
+    { "Audio & integration", kCardX, kSetGridY + kSetTwoRowCardH + 12,
+      kSetColumnW, 2, { 0, 1, -1, -1 } },
+    { "Window", kSetRightX, kSetGridY, kSetColumnW, 4, { 3, 4, 6, 8 } },
+    { "Updates", kSetRightX, kSetGridY + kSetFourRowCardH + 12,
+      kSetColumnW, 1, { 7, -1, -1, -1 } },
+};
+static const int kSettingGroupCount = sizeof(kSettingGroups) / sizeof(kSettingGroups[0]);
+static const int kPresetCardY = 598;
 static const int kPresetCardH = 92;
 static const int kScopeL = 556;
-static const int kScopeT = 654;
+static const int kScopeT = kPresetCardY + (kPresetCardH - 36) / 2;
 static const int kScopeR = 916;
-static const int kScopeB = 690;
+static const int kScopeB = kScopeT + 36;
 static const int kScopeSegL[3] = { 558, 632, 746 };
 static const int kScopeSegR[3] = { 630, 744, 914 };
-static const int kUpdateCardY = 724;
-static const int kUpdateCardH = 90;
+static const int kUpdateCardY = 702;
+static const int kUpdateCardH = 106;
 static const int kUpdateBtnL = 592;
-static const int kUpdateBtnT = 749;
+static const int kUpdateBtnT = kUpdateCardY + 25;
 static const int kUpdateBtnR = 748;
-static const int kUpdateBtnB = 789;
+static const int kUpdateBtnB = kUpdateBtnT + 40;
 static const int kDiagBtnL = 756;
-static const int kDiagBtnT = 749;
+static const int kDiagBtnT = kUpdateCardY + 25;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 789;
+static const int kDiagBtnB = kDiagBtnT + 40;
 static const int kUpdateProgressL = 44;
-static const int kUpdateProgressT = 794;
+static const int kUpdateProgressT = kUpdateCardY + 70;
 static const int kUpdateProgressR = 536;
-static const int kUpdateProgressB = 800;
+static const int kUpdateProgressB = kUpdateProgressT + 6;
 // Compat only: About card was added after this version; handlers stay inert.
 static const int kAboutCardY = kUpdateCardY + kUpdateCardH + 8;
 static const int kAboutCardH = 92;
@@ -670,9 +691,17 @@ static int scope_segment_at(int x, int y)
 
 static int setting_row_at(int x, int y)
 {
-    if (x < kSetRowX || x > kSetRowX + kSetRowW)
-        return -1;
-    return row_index_at(y, kSetRowY, kSetRowH, kSetRowCount);
+    for (int group_index = 0; group_index < kSettingGroupCount; ++group_index) {
+        const SettingGroupLayout& group = kSettingGroups[group_index];
+        if (x < group.x + 4 || x >= group.x + group.width - 4)
+            continue;
+        const int first_row_y = group.y + kSetRowsOffset;
+        if (y < first_row_y || y >= first_row_y + group.row_count * kSetRowH)
+            continue;
+        const int group_row = (y - first_row_y) / kSetRowH;
+        return group.row_indices[group_row];
+    }
+    return -1;
 }
 
 static bool mic_boost_up_hit(int x, int y)
@@ -5105,15 +5134,15 @@ static const char* kSettingLabels[kSetRowCount] = {
 };
 
 static const char* kSettingDescs[kSetRowCount] = {
-    "Realtek audio: keep front and rear outputs active without the jack popup.",
-    "Sets Dwm OverlayTestMode = 5. Restart Windows to apply.",
-    "Launch LightAPO to the system tray when you sign in.",
-    "Closing the window keeps LightAPO running in the tray.",
+    "Keep front and rear outputs active without the jack popup.",
+    "Sets OverlayTestMode = 5. Restart Windows to apply.",
+    "Start LightAPO in the system tray when you sign in.",
+    "Keep LightAPO running in the tray when you close the window.",
     "Keep the LightAPO window above other windows.",
     "Open LightAPO hidden in the tray on every launch.",
     "Restore the last window position when LightAPO opens.",
-    "Check GitHub Releases once a day and notify when a newer version is available.",
-    "Show Presets, Mixer and Recordings in the main window instead of separate windows."
+    "Check GitHub Releases once a day for updates.",
+    "Show Presets, Mixer and Recordings inside the main window."
 };
 
 static void draw_switch(HDC dc, int x, int y, bool on, bool disabled)
@@ -5195,31 +5224,44 @@ static void paint_settings(HDC dc)
     draw_plain_button(dc, kRepairBtnL, kRepairBtnT, kRepairBtnR, kRepairBtnB, "Repair",
                       g_repair_btn_hover, g_repair_btn_pressed, lighteq_dev_mode());
 
-    draw_card_rect(dc, kCardX, kSetCardY, kCardW, kSetCardH);
-    for (int i = 0; i < kSetRowCount; i++) {
-        int ry = kSetRowY + i * kSetRowH;
-        int id = kSettingIds[i];
-        bool on = setting_is_on(id);
-        bool disabled = (id == SETTINGS_ID_REALTEK_POPUP && !g_realtek_detected);
-        if (g_hover_setting == i || g_pressed_setting == i) {
-            fill_round(dc, (float)kSetRowX, (float)(ry + 2),
-                       (float)(kSetRowX + kSetRowW), (float)(ry + kSetRowH - 2),
-                       6, g_theme.control_hover);
-        }
-        COLORREF label_color = disabled ? g_theme.text2 : g_theme.text;
-        const char* desc = kSettingDescs[i];
-        if (disabled)
-            desc = "Realtek audio driver not detected.";
-        draw_text(dc, kSettingLabels[i], 44, ry + 5, 800, 18,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
-        draw_text(dc, desc, 44, ry + 24, 800, 16,
+    for (int group_index = 0; group_index < kSettingGroupCount; ++group_index) {
+        const SettingGroupLayout& group = kSettingGroups[group_index];
+        const int group_h = kSetRowsOffset + group.row_count * kSetRowH + 16;
+        draw_card_rect(dc, group.x, group.y, group.width, group_h);
+        draw_text(dc, group.title, group.x + 16, group.y + 12, group.width - 32, 16,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
-        draw_switch(dc, 880, ry + 13, on, disabled);
+        for (int group_row = 0; group_row < group.row_count; ++group_row) {
+            const int setting_index = group.row_indices[group_row];
+            const int ry = group.y + kSetRowsOffset + group_row * kSetRowH;
+            const int id = kSettingIds[setting_index];
+            const int text_x = group.x + 16;
+            const int switch_x = group.x + group.width - 56;
+            const int text_w = switch_x - text_x - 12;
+            const bool on = setting_is_on(id);
+            const bool disabled = (id == SETTINGS_ID_REALTEK_POPUP && !g_realtek_detected);
+            if (g_hover_setting == setting_index || g_pressed_setting == setting_index) {
+                fill_round(dc, (float)(group.x + 8), (float)ry,
+                           (float)(group.x + group.width - 8), (float)(ry + kSetRowH),
+                           2, g_theme.control_hover);
+            }
+            COLORREF label_color = disabled ? g_theme.text2 : g_theme.text;
+            const char* desc = kSettingDescs[setting_index];
+            if (disabled)
+                desc = "Realtek audio driver not detected.";
+            draw_text(dc, kSettingLabels[setting_index], text_x, ry + 2, text_w, 20,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
+            draw_text(dc, desc, text_x, ry + 24, text_w, 16,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                      g_small_font, g_theme.text2);
 
-        if (i < kSetRowCount - 1) {
-            fill_round(dc, 44, (float)(ry + kSetRowH - 1), 920, (float)(ry + kSetRowH),
-                       0, g_theme.card_border);
+            draw_switch(dc, switch_x, ry + 16, on, disabled);
+
+            if (group_row < group.row_count - 1) {
+                fill_round(dc, (float)text_x, (float)(ry + kSetRowH - 1),
+                           (float)(group.x + group.width - 16), (float)(ry + kSetRowH),
+                           0, g_theme.card_border);
+            }
         }
     }
 
