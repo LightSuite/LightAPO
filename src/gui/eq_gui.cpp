@@ -7334,6 +7334,8 @@ static int show_tray_quick_panel(POINT anchor)
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
     SetCapture(hwnd);
+    // Captured windows receive no WM_SETCURSOR: set the arrow explicitly.
+    SetCursor(LoadCursorA(nullptr, IDC_ARROW));
     f.armed = true;
     SetTimer(hwnd, QUICK_TIMER_WATCH, 200, nullptr);
     SetTimer(hwnd, QUICK_TIMER_SYNC, 500, nullptr);

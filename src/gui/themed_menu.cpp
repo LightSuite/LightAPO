@@ -346,6 +346,9 @@ void menu_activate_submenu(HWND hwnd, MenuPopupState& st, int index)
         // Back to this parent (hover/Left/Esc in child): keep the chain open.
         if (IsWindow(hwnd)) {
             SetCapture(hwnd);
+            // Captured windows receive no WM_SETCURSOR: re-assert the popup arrow
+            // so the UI thread does not keep a stale cursor from behind it.
+            SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
             SetFocus(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             // Resync hover with the cursor, which may already be on another item.
@@ -433,6 +436,8 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     }
     case WM_MOUSEMOVE: {
+        // While captured no WM_SETCURSOR arrives; keep the popup arrow on hover.
+        SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
         POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         // Ignore the synthetic move Windows sends when a popup appears under a still cursor.
         POINT cur{};
@@ -723,6 +728,8 @@ UINT menu_run(HWND owner, const std::vector<ThemedMenuItem>& items, POINT screen
         ShowWindow(hwnd, SW_SHOWNA);
     }
     SetCapture(hwnd);
+    // Captured windows receive no WM_SETCURSOR: set the arrow explicitly.
+    SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
     SetFocus(hwnd);
     MSG msg{};
     while (!st.done && IsWindow(hwnd)) {
